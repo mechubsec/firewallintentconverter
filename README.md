@@ -22,6 +22,28 @@ A browser-based tool that converts firewall configurations into an intermediate 
   <b>Unofficial / community project.</b> Not affiliated with, endorsed by, or supported by Juniper Networks, Palo Alto Networks, Fortinet, Cisco, Check Point, SonicWall, Huawei, HPE, Amazon Web Services, Microsoft, or Google.
 </p>
 
+## Migrating firewall configs between vendors after Palo Alto Expedition
+
+Palo Alto stopped supporting Expedition in January 2025. It moved other vendors' configs onto PAN-OS. firewallintentconverter does not do that job: its only output is **Juniper SRX**. Use it if you are moving **to Juniper SRX**. If you are moving **to PAN-OS, FortiGate, Cisco ASA/FTD or SRX**, the [`firewall-config-conversion` skill in fwskillsshare](https://github.com/mechubsec/fwskillsshare/blob/main/skills/firewall-config-conversion/SKILL.md) drafts the target config with a fidelity report; it needs an AI agent such as Claude Code or Codex. Both tools produce drafts for review, not production configs.
+
+**Sources and target.** PAN-OS, Junos SRX, FortiGate, Cisco ASA/FTD, Check Point R80+, SonicWall, Huawei USG, AWS Security Groups, Azure NSG and GCP Firewall Rules go in; SRX `set` commands or XML come out. See [Multi-Vendor Source Import](#multi-vendor-source-import). There is no PAN-OS, FortiGate or Cisco emitter.
+
+**Steps**
+
+1. Sanitize if the config is going anywhere you do not control (the [18-category sanitizer](#multi-vendor-source-import) restores IPs, zones, objects and interfaces on export; secrets stay redacted).
+2. Pick the source vendor, paste or upload the config and click **Parse** ([1a. Load a Configuration](#1a-load-a-configuration-import-mode)).
+3. Pick hardware models and map interfaces ([steps 2 and 3](#2-select-hardware-models)).
+4. Review the rules. Optionally run **Translate with LLM** (see [LLM Integration](#llm-integration)), then **Accept** each rule yourself ([step 6](#6-review--accept-translated-rules)).
+5. Click **Convert to SRX**, read the Warnings tab and finish the manual items below before anything touches a device.
+
+**Privacy modes.** The risk disclaimer at startup sets how much leaves your browser:
+
+- **No AI Mode (Deterministic Only)** disables every LLM feature. Parsing, analysis and conversion use built-in mapping tables; no data leaves the browser ([No-AI / Deterministic Mode](#no-ai--deterministic-mode)).
+- **Accept only for Local LLM** allows LLM calls only to a provider on `localhost`, `127.0.0.1` or `::1` (Ollama, LM Studio or a local custom endpoint). Cloud providers are refused in code, not just hidden in the UI.
+- **Accept this Risk** allows any configured provider, cloud included (Claude, OpenAI). The API key stays in the browser's `sessionStorage` for the tab session ([LLM Settings](#llm-settings)).
+
+**What it does not replace.** Anything that needs a target other than SRX. It also does not finish SSL decryption (certificates, PKI, proxy profiles), policy-based forwarding, management access, or JIMS server setup for identity policies; those are listed under [Not Supported](#not-supported-manual-migration-required). Treat its output as a migration draft.
+
 ## Screenshots
 
 <p align="center">
@@ -276,7 +298,7 @@ Click **Convert to SRX** to generate the output. Switch between **Set Commands**
 
 ### LLM Integration
 - **Multiple providers** — Claude (Anthropic), OpenAI, Ollama, LM Studio, or any OpenAI-compatible endpoint
-- **Browser-only API keys** — All credentials stay in `localStorage` and never touch the server
+- **Browser-only API keys** — The LLM API key stays in `sessionStorage` for the current tab session and never touches the server
 - **Editable system prompts** — Separate prompts for ruleset translation (per-vendor) and greenfield interview. Prompts are stored as plain-text files in `static/prompts/` (editable on disk) with Settings UI overrides and hardcoded fallback defaults. Each has its own sub-tab in Settings with independent Reset to Default
 - **Per-vendor translation prompts** — 7 vendor-specific translate prompts (PAN-OS, FortiGate, Cisco ASA, Check Point, SonicWall, Huawei USG, SRX-to-SRX) each containing that vendor's full feature equivalency matrix, specific migration pitfalls, action mapping, and security profile translation rules. Auto-selected at translation time based on detected source vendor. Editable per-vendor in Settings via dropdown selector
 - **Subscription-aware translation** — SRX subscription tier is included in both the system prompt and user prompt, ensuring security profiles are correctly mapped to available features
@@ -557,5 +579,5 @@ Unless explicitly stated otherwise, contributions submitted for inclusion in thi
     <img src="docs/assets/mechub-mark-light.svg" width="28" alt="">
   </picture><br>
   <sub><code>a mechub project</code> · deterministic decides · the model explains · a human approves<br>
-  <a href="https://github.com/fastrevmd-lab">github.com/fastrevmd-lab</a></sub>
+  <a href="https://github.com/mechubsec">github.com/mechubsec</a></sub>
 </p>
