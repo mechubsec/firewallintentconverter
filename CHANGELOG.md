@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- Two interfaces no longer get the same SRX port. FortiGate `wan1` and `lan`, or `dmz`
+  and `internal1`, did, so one zone lost its interface or got the address of the other
+  one. A warning names each interface that moves to a free port.
+- SRX logical systems that you keep as a single config: a policy for zone `any` now
+  covers only the zones of its own logical system, not those of all.
+- XML schedules keep different times per day. Each day got the first start time and the
+  last end time, which could allow more than the source.
+
+### Fixed
+- These configs stopped with an error and now convert:
+  - PAN-OS, FortiGate and ASA with a VPN whose IKE gateway names an interface. If the
+    interface has no SRX port, as with an ASA `nameif`, the VPN is left out with a
+    warning
+  - SRX and Huawei with a schedule that gives seconds
+  - SRX with logical systems that use the same zone name. As a single config, these
+    zones get the name of the logical system in front, such as `LS-DC-trust`
+  - SRX with a custom application on a non-standard port
+- VPNs in XML output have the external interface, the tunnel interface, a placeholder
+  for the pre-shared key and PFS, like in set commands.
+- PAN-OS schedules without `<member>` keep their times, and syslog transport `UDP` or
+  `TCP` in capitals is read.
+- SRX class-of-service rates in percent keep their number.
+- EVPN output no longer repeats `vrf-target` as `vrf-import` and `vrf-export`.
+
 ## [1.5.0] - 2026-12-25
 
 **Version 1.4.1 and earlier could export wrong addresses.** The page hides
