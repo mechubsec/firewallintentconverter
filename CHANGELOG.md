@@ -22,8 +22,9 @@ below covers the cases that are tested, not every SonicOS setting.
   `/0` or "any port"; bare route destinations are `/32` or `/128`.
 - NAT: source, destination and service matches are read; inbound and outbound
   interfaces become their zones; no-translation policies become
-  `source-nat off`. A policy that is disabled, or whose zone, addresses,
-  service or egress interface cannot be established, is omitted with a warning.
+  `source-nat off`. A policy that is disabled, names one interface of a zone
+  that holds several, or whose zone, addresses, service or egress interface
+  cannot be established, is omitted with a warning.
   A later NAT policy may then translate the traffic it covered.
 
 ### Fixed

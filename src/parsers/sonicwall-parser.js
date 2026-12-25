@@ -927,7 +927,10 @@ function resolveServiceReferences(policies, serviceObjects, serviceGroups, decla
   const outputNames = new Map();
   const objects = new Map(serviceObjects.map(service => [service.name, service]));
   const taken = new Set(declaredNames);
+  // A skipped object has nothing to rename: keep its SonicWall name.
+  const groupNames = new Set(serviceGroups.map(group => group.name));
   for (const name of declaredNames) {
+    if (!objects.has(name) && !groupNames.has(name)) continue;
     const predefined = mapAppToJunos(name, 'sonicwall') || mapAppToJunos(name);
     const object = objects.get(name);
     // Same protocol and port as the predefined: substituting it changes nothing
@@ -951,9 +954,10 @@ function resolveServiceReferences(policies, serviceObjects, serviceGroups, decla
   }
   for (const policy of policies) {
     policy.services = policy.services.map(name => (
-      name === 'any' ? name : outputNames.get(name) ?? mapAppToJunos(name) ?? name
+      name === 'any' || declaredNames.has(name) ? rename(name) : mapAppToJunos(name) ?? name
     ));
   }
+  return new Map([...outputNames].map(([source, output]) => [output, source]));
 }
 
 /** Returns a function that suffixes repeated names (Junos needs unique ones) and warns. */
@@ -980,7 +984,9 @@ function uniqueNamer(kind, warnings) {
  */
 function deactivateUnfaithfulRules(policies, objects, warnings) {
   const { addressObjects, addressGroups, serviceObjects, serviceGroups, declaredServices } = objects;
-  resolveServiceReferences(policies, serviceObjects, serviceGroups, declaredServices, warnings);
+  const emitted = new Set([...serviceObjects, ...serviceGroups].map(entry => entry.name));
+  const skipped = new Set([...declaredServices].filter(name => !emitted.has(name)));
+  const sourceNames = resolveServiceReferences(policies, serviceObjects, serviceGroups, declaredServices, warnings);
 
   // SRX dns-name has no wildcard form, so a wildcard FQDN cannot be matched faithfully.
   const addresses = new Set(addressObjects.filter(obj => !String(obj.value).startsWith('*.')).map(obj => obj.name));
@@ -999,7 +1005,7 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
     const mapped = mapServiceToJunos(name, 'sonicwall');
     return mapped === 'any' || JUNOS_PREDEFINED_APPS.has(mapped);
   };
-  const completeService = name => services.has(name) || predefinedService(name);
+  const completeService = name => !skipped.has(name) && (services.has(name) || predefinedService(name));
   const badServiceGroups = incompleteGroups(serviceGroups, completeService);
   const serviceGroupNames = new Set(serviceGroups.map(group => group.name));
   const knownService = name => name === 'any'
@@ -1027,7 +1033,8 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
       ...(crossesFamily ? [`${family === 'v6' ? 'IPv6' : 'IPv4'}-only match`] : []),
       ...[...policy.src_addresses, ...policy.dst_addresses].filter(name => !knownAddress(name))
         .map(name => `address "${name}" (missing or incomplete)`),
-      ...policy.services.filter(name => !knownService(name)).map(name => `service "${name}" (missing or incomplete)`),
+      ...policy.services.filter(name => !knownService(name))
+        .map(name => `service "${sourceNames.get(name) ?? name}" (missing or incomplete)`),
     ];
     if (conditions.length === 0) continue;
     policy._sonicwall.unexpressed = conditions;
@@ -1080,8 +1087,9 @@ function parseJsonNatPolicies(config, context, warnings) {
     if (!reason) reason = natReferenceProblem(rule, source, destination, { srcZone, dstZone, interfaceNat }, context);
     if (reason) {
       const label = field => (Array.isArray(field) ? 'a list' : resolveNatAddress(field));
+      const isExemption = isOriginal(rule.translated_source) && isOriginal(rule.translated_destination);
       const exposed = isSwitchedOff(rule) ? ''
-        : `. Traffic it matched (source ${label(source)}, destination ${label(destination)}) may now be translated by a later NAT policy`;
+        : `. ${isExemption ? 'It was a NAT exemption, so traffic it exempted' : 'Traffic it matched'} (source ${label(source)}, destination ${label(destination)}) may now be translated by a later NAT policy`;
       warnings.push(createWarning('warning', `nat/${name}`,
         `NAT policy "${name}" not converted: ${reason}${exposed}`,
         'Check NAT order and add the rule by hand if it is needed'));
@@ -1092,14 +1100,6 @@ function parseJsonNatPolicies(config, context, warnings) {
       warnings.push(createWarning('warning', `nat/${name}`,
         `NAT policy "${name}" is reflexive; the reverse NAT rule was not generated`,
         'Add the reverse-direction NAT rule by hand'));
-    }
-
-    for (const [value, zone] of [[rule.inbound, srcZone], [rule.outbound, dstZone]]) {
-      if (context.zoneByInterface.has(value) && context.interfaceCount.get(zone) > 1) {
-        warnings.push(createWarning('warning', `nat/${name}`,
-          `NAT policy "${name}" names interface ${value}, but the NAT rule covers all of zone ${zone}`,
-          'Narrow the rule if the other interfaces in the zone must not be translated this way'));
-      }
     }
 
     // Original source/destination addresses
@@ -1341,6 +1341,16 @@ function cliTokens(line) {
     .map(found => ({ value: found[1] ?? found[2], quoted: found[1] !== undefined }));
 }
 
+/** Commands that start a new section at any indent: no rule or NAT sub-command begins with one. */
+const CLI_DEFINITION_COMMANDS = new Set([
+  'access-rule', 'nat-policy', 'address-object', 'address-group', 'service-object', 'service-group', 'route-policy',
+]);
+
+/** Session commands that close whatever block is open. */
+const CLI_SESSION_COMMANDS = new Set(['exit', 'end', 'commit', 'write']);
+
+const isCliComment = word => word.startsWith('!') || word.startsWith('#');
+
 /**
  * Parses address-object lines from CLI text.
  * Format: address-object ipv4|ipv6 <name> host|network|range ... zone <zone>
@@ -1349,9 +1359,10 @@ function cliTokens(line) {
 function parseCliAddressObjects(lines, warnings) {
   const objects = [];
 
-  for (const words of cliDefinitions(lines, 'address-object')) {
+  for (const { words, indented } of cliDefinitions(lines, 'address-object')) {
     const [, family = '', name] = words;
-    if (!name) continue;
+    // An indented bare name is a group member, not a definition
+    if (!name || (indented && words.length <= 3)) continue;
     const at = words.findIndex((word, index) => index > 2 && /^(host|network|range|domain)$/i.test(word));
     const type = at < 0 ? '' : words[at].toLowerCase();
     const [first, second] = at < 0 ? [] : words.slice(at + 1);
@@ -1403,7 +1414,7 @@ function parseCliGroups(lines, kind) {
 
   for (const line of lines) {
     const words = cliTokens(line).map(token => token.value);
-    if (words.length === 0) continue;
+    if (words.length === 0 || isCliComment(words[0])) continue;
     const command = words[0].toLowerCase();
     const isIndented = line.startsWith(' ') || line.startsWith('\t');
 
@@ -1414,11 +1425,13 @@ function parseCliGroups(lines, kind) {
       continue;
     }
     if (!currentGroup) continue;
-    if (!isIndented || command === 'exit') {
+    const isMember = command === `${kind}-group`
+      || (command === `${kind}-object` && words.length <= (kind === 'address' ? 3 : 2));
+    if (!isIndented || CLI_SESSION_COMMANDS.has(command) || (!isMember && CLI_DEFINITION_COMMANDS.has(command))) {
       currentGroup = null;
       continue;
     }
-    if (command !== `${kind}-object` && command !== `${kind}-group`) continue;
+    if (!isMember) continue;
     const member = words[kind === 'address' ? 2 : 1];
     if (member) currentGroup.members.push(member);
   }
@@ -1434,9 +1447,9 @@ function parseCliGroups(lines, kind) {
 function parseCliServiceObjects(lines, warnings, skipped) {
   const services = [];
 
-  for (const words of cliDefinitions(lines, 'service-object')) {
+  for (const { words, indented } of cliDefinitions(lines, 'service-object')) {
     const name = words[1];
-    if (!name) continue;
+    if (!name || (indented && words.length <= 2)) continue;
     const at = words.findIndex((word, index) => index > 1 && /^(tcp|udp)$/i.test(word));
     const [protocol, begin, end] = at < 0 ? [] : words.slice(at);
     const portRange = protocol ? parsePortRange({ begin, end }) : null;
@@ -1461,9 +1474,8 @@ function parseCliServiceObjects(lines, warnings, skipped) {
 
 /** Commands that open their own section; anything else unindented may still belong to the open block. */
 const CLI_TOP_LEVEL = new Set([
-  'access-rule', 'nat-policy', 'address-object', 'address-group', 'service-object', 'service-group', 'route-policy',
   'zone', 'interface', 'hostname', 'firmware-version', 'model', 'serial-number', 'vpn', 'log', 'administration', 'snmp',
-  'ntp', 'user', 'high-availability', 'security-services', 'config', 'commit', 'end', 'cli',
+  'ntp', 'user', 'high-availability', 'security-services', 'config', 'cli',
 ]);
 
 /**
@@ -1475,7 +1487,7 @@ function cliBlocks(lines, command) {
   let current = null;
   for (const line of lines) {
     const tokens = cliTokens(line);
-    if (tokens.length === 0) continue;
+    if (tokens.length === 0 || isCliComment(tokens[0].value)) continue;
     const first = tokens[0].value.toLowerCase();
     if (first === command) {
       current = { header: line.trim(), lines: [tokens.slice(1)] };
@@ -1483,7 +1495,8 @@ function cliBlocks(lines, command) {
       continue;
     }
     // "schedule" is also a rule setting, so it is deliberately not a top-level command
-    if (!current || first === 'exit' || (!/^\s/.test(line) && CLI_TOP_LEVEL.has(first))) {
+    const opensSection = CLI_DEFINITION_COMMANDS.has(first) || (!/^\s/.test(line) && CLI_TOP_LEVEL.has(first));
+    if (!current || CLI_SESSION_COMMANDS.has(first) || opensSection) {
       current = null;
       continue;
     }
@@ -1493,7 +1506,7 @@ function cliBlocks(lines, command) {
 }
 
 /**
- * Returns each top-level `<command>` definition as words, joining block-form
+ * Returns each `<command>` definition as words, joining block-form
  * sub-commands (`host ...`, `tcp ...`) onto their opening line.
  */
 function cliDefinitions(lines, command) {
@@ -1501,16 +1514,17 @@ function cliDefinitions(lines, command) {
   let current = null;
   for (const line of lines) {
     const words = cliTokens(line).map(token => token.value);
-    if (words.length === 0) continue;
+    if (words.length === 0 || isCliComment(words[0])) continue;
     const first = words[0].toLowerCase();
     const indented = /^\s/.test(line);
-    if (first === command && !indented) {
-      current = words;
+    if (first === command) {
+      current = { words, indented };
       definitions.push(current);
       continue;
     }
-    if (current && (indented || CLI_DEFINITION_KEYWORDS.has(first)) && first !== 'exit') {
-      for (const word of words) current.push(word);
+    const continues = indented || CLI_DEFINITION_KEYWORDS.has(first);
+    if (current && continues && !CLI_SESSION_COMMANDS.has(first) && !CLI_DEFINITION_COMMANDS.has(first)) {
+      for (const word of words) current.words.push(word);
       continue;
     }
     current = null;
@@ -1823,6 +1837,12 @@ function isInterfaceNat(rule, dstZone, { zoneByInterface, interfaceCount, addres
 function natReferenceProblem(rule, source, destination, { srcZone, dstZone, interfaceNat }, context) {
   if (srcZone === null) return `the zone of inbound "${rule.inbound}" is unknown`;
   if (dstZone === null) return `the zone of outbound "${rule.outbound}" is unknown`;
+  // SRX NAT rule-sets here are zone-wide, so one named interface must be its zone's only one.
+  for (const [value, zone] of [[rule.inbound, srcZone], [rule.outbound, dstZone]]) {
+    if (context.zoneByInterface.has(value) && context.interfaceCount.get(zone) > 1) {
+      return `zone ${zone} holds several interfaces, and the rule would cover more than ${value}`;
+    }
+  }
 
   const { addressObjects, addressGroups } = context;
   const objects = new Map(addressObjects.map(obj => [obj.name, obj]));
@@ -1855,8 +1875,9 @@ function parseCliInterfaceZones(lines) {
   for (const line of lines) {
     const words = cliTokens(line).map(token => token.value);
     if (words.length === 0) continue;
-    if (!/^\s/.test(line)) {
-      current = words[0].toLowerCase() === 'interface' && words[1]
+    const command = words[0].toLowerCase();
+    if (command === 'interface' || !/^\s/.test(line) || CLI_DEFINITION_COMMANDS.has(command)) {
+      current = command === 'interface' && words[1]
         ? { name: words[1], vlan: words[2]?.toLowerCase() === 'vlan' ? words[3] : '' } : null;
     }
     if (current && words[0].toLowerCase() === 'ip-assignment' && words[1]) {
