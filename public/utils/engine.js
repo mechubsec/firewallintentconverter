@@ -353,8 +353,35 @@ export function sanitizeConfig(configText) {
     }
   );
 
+  // OPNsense: <description>/<descr> is often a rule's only name, so each one keeps a placeholder of its own.
+  // The restored value goes into Junos commands, so it is written as an identifier.
+  const isOpnsense = detectVendor(configText).vendor === 'opnsense';
+  if (isOpnsense) {
+    const placeholders = new Map();
+    const restored = new Set();
+    sanitized = sanitized.replace(
+      /(<(description|descr)>)(<!\[CDATA\[[\s\S]*?\]\]>|[^<]+)(<\/\2>)/g,
+      (match, open, tag, value, close) => {
+        const name = value.replace(/^<!\[CDATA\[|\]\]>$/g, '').replace(/&(?:amp|lt|gt|quot|apos);/g, ' ').trim();
+        if (!name || /^obj-\d+n$/.test(name)) return match;
+        if (!placeholders.has(name)) {
+          // The trailing letter stops obj-1 from matching inside obj-10 on restore.
+          const placeholder = `obj-${counter.object++}n`;
+          const safe = name.replace(/[^A-Za-z0-9_.]+/g, '-').replace(/^[-_.]+|-+$/g, '').slice(0, 58) || 'rule';
+          let original = safe;
+          for (let n = 2; restored.has(original); n += 1) original = `${safe}-${n}`;
+          restored.add(original);
+          placeholders.set(name, placeholder);
+          replacements.push({ type: 'object', placeholder, original, restore: true });
+        }
+        return `${open}${placeholders.get(name)}${close}`;
+      }
+    );
+    sanitized = sanitized.replace(/(<domain>)([^<\s]+)(<\/domain>)/g, (match, open, value, close) => `${open}${getOrCreateDomain(value)}${close}`);
+  }
+
   // PAN-OS XML: <description>text</description>
-  sanitized = sanitized.replace(
+  if (!isOpnsense) sanitized = sanitized.replace(
     /(<description>)([^<]+)(<\/description>)/gi,
     (match, open, value, close) => {
       if (value.trim() === '(sanitized)') return match;

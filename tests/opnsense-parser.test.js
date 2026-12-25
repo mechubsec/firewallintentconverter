@@ -6,6 +6,7 @@ import { convertToSrxSetCommands } from '../src/converters/srx-converter.js';
 import { buildSrxXml } from '../src/converters/srx-xml-builder.js';
 import { mapInterfaceName } from '../src/converters/srx-interface-names.js';
 import { redactConfigSecrets } from '../public/utils/secret-detection.js';
+import { sanitizeConfig, parseConfig } from '../public/utils/engine.js';
 import { SAMPLE_CONFIGS } from '../public/components/sample-configs.jsx';
 
 const INTERFACES = `<interfaces>
@@ -580,5 +581,30 @@ describe('review: secrets', () => {
     });
     const everything = JSON.stringify(result) + setOutput(result).join('\n') + xmlOutput(result);
     expect(everything).not.toMatch(/SEKRET/);
+  });
+});
+
+describe('review: the page sanitizer keeps OPNsense rule names apart', () => {
+  const descriptions = Array.from({ length: 12 }, (_, index) => `Allow host ${index} & more`);
+  const source = xml({
+    mvc: descriptions.map((description, index) => rule(description.replace('&', '&amp;'), { sequence: index + 1, source_net: '198.18.0.1' })).join(''),
+    legacy: '<rule><type>block</type><interface>lan</interface><source><any/></source><destination><any/></destination><descr><![CDATA[Old block rule]]></descr></rule>',
+    extra: '<system><hostname>fw-example</hostname><domain>corp.example.org</domain></system>',
+  });
+
+  it('gives each name its own placeholder and restores a valid name', async () => {
+    const sanitized = sanitizeConfig(source);
+    expect(sanitized.sanitizedText).not.toMatch(/Allow host|Old block rule|corp\.example\.org|fw-example/);
+    const { intermediateConfig } = await parseConfig(sanitized.sanitizedText);
+    const names = intermediateConfig.security_policies.map((item) => item.name);
+    expect(names).not.toContain('(sanitized)');
+    expect(new Set(names).size).toBe(names.length);
+    let output = convertToSrxSetCommands(intermediateConfig, {}, null, {}).commands.join('\n');
+    for (const entry of sanitized.replacements.filter((item) => item.restore)) output = output.replaceAll(entry.placeholder, entry.original);
+    for (const name of ['Allow-host-1-more', 'Allow-host-10-more', 'Old-block-rule']) expect(output).toMatch(new RegExp(`policy ${name} match`));
+  });
+
+  it('leaves PAN-OS descriptions as they were', () => {
+    expect(sanitizeConfig('<config><description>Quarterly</description></config>').sanitizedText).toContain('<description>(sanitized)</description>');
   });
 });
