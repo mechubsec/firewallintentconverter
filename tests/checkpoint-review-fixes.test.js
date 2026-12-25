@@ -201,3 +201,53 @@ describe('an exemption row without the auto-generated flag', () => {
     expect(intermediateConfig.nat_rules.map((each) => each.name)).toContain('auto-srv');
   });
 });
+
+describe('NAT that cannot be expressed exactly', () => {
+  const internet = { uid: 'inet', type: 'Internet', name: 'All_Internet' };
+  const most = { uid: 'most', type: 'group-with-exclusion', name: 'most', include: 'net', except: 'web' };
+  const gwip = { uid: 'gwip', type: 'host', name: 'gwip', 'ipv4-address': '203.0.113.1' };
+  const row = (overrides) => ({
+    type: 'nat-rule', name: 'n', method: 'hide', 'original-source': 'net', 'original-destination': 'any', 'original-service': 'any',
+    'translated-source': 'gwip', 'translated-destination': 'orig', 'translated-service': 'orig', 'auto-generated': false, ...overrides,
+  });
+  const zones = [{ name: 'trust', interfaces: [] }, { name: 'untrust', interfaces: [] }];
+  const nat = (rows, extra = []) => {
+    const parsed = parse({ 'nat-rulebase': { rulebase: rows } }, [internet, most, gwip, ...extra]);
+    const config = { ...parsed.intermediateConfig, zones };
+    const { commands } = convertToSrxSetCommands(structuredClone(config));
+    return {
+      rules: config.nat_rules, commands: commands.join('\n'), xml: buildSrxXml(structuredClone(config), {}).xml,
+      text: parsed.warnings.map((warning) => warning.message).join('\n'),
+    };
+  };
+
+  it.each([
+    ['All_Internet destination', { 'original-destination': 'inet' }],
+    ['All_Internet source on destination NAT', { method: 'static', 'original-source': 'inet', 'original-destination': 'gwip', 'translated-source': 'orig', 'translated-destination': 'web' }],
+    ['a service on hide NAT', { 'original-service': 'https' }],
+    ['a group with exclusion', { 'original-source': 'most' }],
+    ['a negated source', { 'source-negate': true }],
+    ['a source on destination NAT', { method: '', 'original-destination': 'gwip', 'translated-source': 'orig', 'translated-destination': 'web' }],
+  ])('leaves out %s and warns', (label, overrides) => {
+    const result = nat([row(overrides)]);
+    expect(result.rules).toHaveLength(0);
+    expect(result.text).toMatch(/NAT rule "n".*not converted.*later NAT rule may translate/);
+  });
+
+  it('turns a no-NAT rule into source-nat off ahead of the hide rule', () => {
+    const exempt = row({ name: 'exempt', 'original-destination': 'web', 'translated-source': 'orig' });
+    const { commands, xml } = nat([exempt, row({ name: 'hide' })]);
+    expect(commands).toMatch(/rule exempt then source-nat off/);
+    expect(commands).not.toMatch(/rule exempt then source-nat (interface|pool)/);
+    expect(xml).toContain('<off/>');
+  });
+
+  it.each(['network', 'address-range'])('exempts traffic inside an automatically hidden %s', (type) => {
+    const fields = type === 'network' ? { subnet4: '198.51.100.0', 'mask-length4': 24 }
+      : { 'ipv4-address-first': '198.51.100.10', 'ipv4-address-last': '198.51.100.20' };
+    const object = { uid: 'lan', type, name: 'lan', ...fields, 'nat-settings': { 'auto-rule': true, method: 'hide', 'hide-behind': 'gateway' } };
+    const { rules } = nat([], [object]);
+    expect(rules.map((each) => [each.src_addresses[0], each.dst_addresses[0], each.translated_src.type]))
+      .toEqual([['lan', 'lan', 'no-nat'], ['lan', 'any', 'interface']]);
+  });
+});
