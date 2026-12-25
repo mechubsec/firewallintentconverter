@@ -755,6 +755,7 @@ function unexpressedConditions(rule, scheduleName, isIpv6, srcAddrs, dstAddrs) {
   if (!isKnownReference(rule.destination?.address)) conditions.push('unrecognised destination address');
   if (!isKnownReference(rule.service)) conditions.push('unrecognised service');
   if (!rule.from || !rule.to) conditions.push('missing from/to zone');
+  for (const setting of rule.unrecognisedSettings || []) conditions.push(`unrecognised setting "${setting}"`);
   // Junos "any" covers IPv4 too, so an IPv6 any-to-any rule would widen.
   if (isIpv6 && srcAddrs.includes('any') && dstAddrs.includes('any')) conditions.push('IPv6-only any-to-any match');
   return conditions;
@@ -998,10 +999,15 @@ function parseCliFormat(text, warnings) {
   const lines = text.split('\n').map(l => l.trimEnd());
 
   const addressObjects = parseCliAddressObjects(lines, warnings);
-  const addressGroups = parseCliAddressGroups(lines, warnings);
-  const serviceObjects = parseCliServiceObjects(lines, warnings);
+  const addressGroups = parseCliGroups(lines, 'address');
+  const unfaithfulServices = new Set();
+  const serviceObjects = parseCliServiceObjects(lines, warnings, unfaithfulServices);
+  const serviceGroups = parseCliGroups(lines, 'service').map(({ name, members }) => ({ name, members, description: '' }));
   const securityPolicies = parseCliAccessRules(lines, warnings);
-  const natRules = parseCliNatPolicies(lines, warnings);
+  const natRules = parseCliNatPolicies(lines, serviceObjects, warnings);
+  deactivateUnfaithfulRules(securityPolicies, {
+    addressObjects, addressGroups, serviceObjects, serviceGroups, unfaithfulServices,
+  }, warnings);
   const zones = inferCliZones(securityPolicies, addressObjects);
 
   const intermediateConfig = {
@@ -1009,7 +1015,7 @@ function parseCliFormat(text, warnings) {
     address_objects: addressObjects,
     address_groups: addressGroups,
     service_objects: serviceObjects,
-    service_groups: [],
+    service_groups: serviceGroups,
     security_policies: securityPolicies,
     nat_rules: natRules,
     applications: [],
@@ -1081,82 +1087,47 @@ function parseCliFormat(text, warnings) {
 // CLI Section Parsers
 // ---------------------------------------------------------------------------
 
+/** Splits a CLI line into words, keeping "quoted names" whole. */
+function cliTokens(line) {
+  return [...line.matchAll(/"([^"]*)"|(\S+)/g)]
+    .map(found => ({ value: found[1] ?? found[2], quoted: found[1] !== undefined }));
+}
+
 /**
  * Parses address-object lines from CLI text.
- * Format: address-object ipv4 "<name>" host|network|range ... zone <zone>
+ * Format: address-object ipv4|ipv6 <name> host|network|range ... zone <zone>
+ *         address-object fqdn <name> domain <domain> / mac <name> address <mac>
  */
 function parseCliAddressObjects(lines, warnings) {
   const objects = [];
 
   for (const line of lines) {
-    const trimmed = line.trim();
+    const [command, family, name, kind, first, second] = cliTokens(line).map(token => token.value);
+    // Group members have only three words
+    if (command?.toLowerCase() !== 'address-object' || !first) continue;
+    const type = kind.toLowerCase();
+    const host = family.toLowerCase() === 'ipv6' ? '128' : '32';
+    let value = '';
+    if (type === 'host') value = `${first}/${host}`;
+    else if (type === 'network' && first.includes('/')) value = first;
+    else if (type === 'network' && second) value = `${first}/${swMaskToCidr(second.replace(/^\//, ''))}`;
+    else if (type === 'range' && second) value = `${first}-${second}`;
+    else if (type === 'domain') value = first;
 
-    // address-object ipv4 "WebServer1" host 10.0.1.10 zone LAN
-    const hostMatch = trimmed.match(
-      /^address-object\s+ipv4\s+"([^"]+)"\s+host\s+(\S+)(?:\s+zone\s+(\S+))?/i
-    );
-    if (hostMatch) {
-      objects.push({
-        name: hostMatch[1],
-        type: 'host',
-        value: `${hostMatch[2]}/32`,
-        description: '',
-        tags: [],
-      });
+    if (!value || family.toLowerCase() === 'mac') {
+      warnings.push(createWarning('warning', `address/${name}`,
+        `Address object "${name}" skipped - it has no IP or FQDN form SRX can match`,
+        'Replace with an IP-based address object'));
       continue;
     }
-
-    // address-object ipv4 "DMZ-Net" network 172.16.0.0 255.255.255.0 zone DMZ
-    const netMatch = trimmed.match(
-      /^address-object\s+ipv4\s+"([^"]+)"\s+network\s+(\S+)\s+(\S+)(?:\s+zone\s+(\S+))?/i
-    );
-    if (netMatch) {
-      const cidr = swMaskToCidr(netMatch[3]);
-      objects.push({
-        name: netMatch[1],
-        type: 'network',
-        value: `${netMatch[2]}/${cidr}`,
-        description: '',
-        tags: [],
-      });
-      continue;
-    }
-
-    // address-object ipv4 "ExtServer" range 203.0.113.50 203.0.113.60 zone WAN
-    const rangeMatch = trimmed.match(
-      /^address-object\s+ipv4\s+"([^"]+)"\s+range\s+(\S+)\s+(\S+)(?:\s+zone\s+(\S+))?/i
-    );
-    if (rangeMatch) {
-      objects.push({
-        name: rangeMatch[1],
-        type: 'range',
-        value: `${rangeMatch[2]}-${rangeMatch[3]}`,
-        description: '',
-        tags: [],
-      });
-      continue;
-    }
-
-    // address-object fqdn "google-dns" domain dns.google.com zone WAN
-    const fqdnMatch = trimmed.match(
-      /^address-object\s+fqdn\s+"([^"]+)"\s+domain\s+(\S+)(?:\s+zone\s+(\S+))?/i
-    );
-    if (fqdnMatch) {
-      objects.push({
-        name: fqdnMatch[1],
-        type: 'fqdn',
-        value: fqdnMatch[2],
-        description: '',
-        tags: [],
-      });
-      warnings.push(createWarning(
-        'info',
-        `address/${fqdnMatch[1]}`,
-        `FQDN address "${fqdnMatch[1]}" (${fqdnMatch[2]}) requires SRX dns-name support (SRX 12.1+)`,
-        'Verify SRX version supports dns-name, or replace with static IP'
-      ));
-      continue;
-    }
+    objects.push({ name, type: type === 'domain' ? 'fqdn' : type, value, description: '', tags: [] });
+    if (type !== 'domain') continue;
+    warnings.push(createWarning(
+      'info',
+      `address/${name}`,
+      `FQDN address "${name}" (${value}) requires SRX dns-name support (SRX 12.1+)`,
+      'Verify SRX version supports dns-name, or replace with static IP'
+    ));
   }
 
   // Auto-tag ip_version on all address objects
@@ -1168,213 +1139,244 @@ function parseCliAddressObjects(lines, warnings) {
 }
 
 /**
- * Parses address-group blocks from CLI text.
+ * Parses address-group or service-group blocks from CLI text.
  * Format:
  *   address-group ipv4 "WebServers"
  *     address-object ipv4 "WebServer1"
+ *     exit
  */
-function parseCliAddressGroups(lines, warnings) {
+function parseCliGroups(lines, kind) {
   const groups = [];
   let currentGroup = null;
 
   for (const line of lines) {
-    const trimmed = line.trim();
+    const words = cliTokens(line).map(token => token.value);
+    if (words.length === 0) continue;
+    const command = words[0].toLowerCase();
+    const isIndented = line.startsWith(' ') || line.startsWith('\t');
 
     // Start of a new group (only at top level; an indented line is a nested member)
-    const grpMatch = trimmed.match(/^address-group\s+ipv4\s+"([^"]+)"/i);
-    const isIndented = line.startsWith(' ') || line.startsWith('\t');
-    if (grpMatch && !(currentGroup && isIndented)) {
-      if (currentGroup) groups.push(currentGroup);
-      currentGroup = { name: grpMatch[1], members: [], description: '', tags: [] };
+    if (command === `${kind}-group` && !(currentGroup && isIndented)) {
+      currentGroup = { name: words[kind === 'address' ? 2 : 1], members: [], description: '', tags: [] };
+      if (currentGroup.name) groups.push(currentGroup);
       continue;
     }
-
-    // Member of current group (indented line)
-    if (currentGroup && (line.startsWith(' ') || line.startsWith('\t'))) {
-      const memberMatch = trimmed.match(/^address-object\s+ipv4\s+"([^"]+)"/i);
-      if (memberMatch) {
-        currentGroup.members.push(memberMatch[1]);
-        continue;
-      }
-      const grpMemberMatch = trimmed.match(/^address-group\s+ipv4\s+"([^"]+)"/i);
-      if (grpMemberMatch) {
-        currentGroup.members.push(grpMemberMatch[1]);
-        continue;
-      }
-    } else if (currentGroup && !line.startsWith(' ') && !line.startsWith('\t') && trimmed) {
-      // End of indented block
-      groups.push(currentGroup);
+    if (!currentGroup) continue;
+    if (!isIndented || command === 'exit') {
       currentGroup = null;
+      continue;
     }
+    if (command !== `${kind}-object` && command !== `${kind}-group`) continue;
+    const member = words[kind === 'address' ? 2 : 1];
+    if (member) currentGroup.members.push(member);
   }
 
-  if (currentGroup) groups.push(currentGroup);
   return groups;
 }
 
 /**
  * Parses service-object lines from CLI text.
- * Format: service-object "<name>" protocol <proto> <start> <end>
+ * Format: service-object <name> [protocol] <proto> <start> <end>
+ * Names of objects in any other form are added to `skipped`.
  */
-function parseCliServiceObjects(lines, warnings) {
+function parseCliServiceObjects(lines, warnings, skipped) {
   const services = [];
 
   for (const line of lines) {
-    const trimmed = line.trim();
-
-    const svcMatch = trimmed.match(
-      /^service-object\s+"([^"]+)"\s+protocol\s+(\S+)\s+(\d+)\s+(\d+)/i
-    );
-    if (svcMatch) {
-      const begin = parseInt(svcMatch[3], 10);
-      const end = parseInt(svcMatch[4], 10);
-      services.push({
-        name: svcMatch[1],
-        protocol: svcMatch[2].toLowerCase(),
-        port_range: begin === end ? String(begin) : `${begin}-${end}`,
-        source_port: '',
-        description: '',
-      });
+    const words = cliTokens(line).map(token => token.value);
+    // Group members have only two words
+    if (words[0]?.toLowerCase() !== 'service-object' || words.length < 3) continue;
+    const name = words[1];
+    const [protocol, begin, end] = words.slice(words[2].toLowerCase() === 'protocol' ? 3 : 2);
+    if (!/^(tcp|udp)$/i.test(protocol) || !/^\d+$/.test(begin) || !/^\d+$/.test(end)) {
+      skipped.add(name).add(mapAppToJunos(name) || name);
+      warnings.push(createWarning('warning', `service/${name}`,
+        `Service object "${name}" skipped: only TCP and UDP port ranges are read from CLI text`,
+        'Define the application by hand before enabling rules that use it'));
+      continue;
     }
+    services.push({
+      name,
+      protocol: protocol.toLowerCase(),
+      port_range: Number(begin) === Number(end) ? String(Number(begin)) : `${Number(begin)}-${Number(end)}`,
+      source_port: '',
+      description: '',
+    });
   }
 
   return services;
 }
 
-/**
- * Parses access-rule lines from CLI text.
- * Format: access-rule ipv4 from <zone> to <zone> action <action> source <src> destination <dst> service <svc>
- */
-function parseCliAccessRules(lines, warnings) {
-  const policies = [];
-  let ruleIndex = 1;
+/** Sub-command words that may continue a rule or NAT block even without indentation. */
+const CLI_BLOCK_KEYWORDS = new Set([
+  'action', 'auto-rule', 'block', 'botnet-filter', 'comment', 'connection-limit', 'destination', 'dpi', 'dpi-ssl',
+  'enable', 'geo-ip-filter', 'logging', 'management', 'max-connections', 'name', 'no', 'priority', 'reflexive',
+  'schedule', 'service', 'source', 'translated-destination', 'translated-service', 'translated-source', 'users',
+  'uuid', 'inbound', 'outbound',
+]);
 
+/** Collects each `<command> ...` line with its sub-command lines, up to `exit` or the next top-level command. */
+function cliBlocks(lines, command) {
+  const blocks = [];
+  let current = null;
   for (const line of lines) {
-    const trimmed = line.trim();
-
-    const ruleMatch = trimmed.match(
-      /^access-rule\s+ipv4\s+from\s+(\S+)\s+to\s+(\S+)\s+action\s+(\S+)\s+source\s+("[^"]+"|\S+)\s+destination\s+("[^"]+"|\S+)\s+service\s+(.+)/i
-    );
-    if (!ruleMatch) {
-      if (/^access-rule\s/i.test(trimmed)) {
-        warnings.push(createWarning('warning', 'access-rule', `Could not parse access-rule line: ${trimmed}`,
-          'Review this rule by hand; it was not converted'));
-      }
+    const tokens = cliTokens(line);
+    if (tokens.length === 0) continue;
+    const first = tokens[0].value.toLowerCase();
+    if (first === command) {
+      current = { header: line.trim(), lines: [tokens.slice(1)] };
+      blocks.push(current);
       continue;
     }
-    const fromZone = ruleMatch[1];
-    const toZone = ruleMatch[2];
-    let action = ruleMatch[3].toLowerCase();
-    const src = ruleMatch[4];
-    const dst = ruleMatch[5];
-    const svc = ruleMatch[6].trim();
-
-    if (action === 'discard' || action === 'drop') action = 'deny';
-    if (action === 'permit') action = 'allow';
-
-    // Resolve 'any' keyword
-    const srcAddrs = src.toLowerCase() === 'any' ? ['any'] : [unquote(src)];
-    const dstAddrs = dst.toLowerCase() === 'any' ? ['any'] : [unquote(dst)];
-    const serviceNames = svc.toLowerCase() === 'any' ? ['any'] : [unquote(svc)];
-
-    policies.push({
-      name: `Rule-${ruleIndex}`,
-      src_zones: [fromZone],
-      dst_zones: [toZone],
-      src_addresses: srcAddrs,
-      dst_addresses: dstAddrs,
-      negate_source: false,
-      negate_destination: false,
-      applications: [],
-      services: serviceNames,
-      action,
-      log_start: false,
-      log_end: false,
-      profile_group: '',
-      security_profiles: {},
-      description: '',
-      tags: [],
-      disabled: false,
-      schedule: '',
-      source_users: [],
-      _rule_index: ruleIndex++,
-      _sonicwall: {
-        uuid: '',
-        priority: null,
-        connectionLimit: false,
-        dpi: false,
-        schedule: '',
-      },
-    });
+    const belongs = current && (/^\s/.test(line) || CLI_BLOCK_KEYWORDS.has(first));
+    if (!belongs || first === 'exit') {
+      current = null;
+      continue;
+    }
+    current.lines.push(tokens);
   }
+  return blocks;
+}
 
-  return policies;
+/** Reads `any | original | name X | group X | <bare name>` from a word queue into the API's reference shape. */
+function cliReference(words) {
+  const token = words.shift();
+  if (!token) return { missing: true };
+  const keyword = token.quoted ? '' : token.value.toLowerCase();
+  if (keyword === 'any') return { any: true };
+  if (keyword === 'original') return { original: true };
+  if (keyword === 'name' || keyword === 'group') return { [keyword]: words.shift()?.value };
+  // Inline values: kept unrecognised so the rule is not converted as "any"
+  if (['host', 'network', 'range', 'fqdn', 'mac', 'protocol'].includes(keyword)) return { inline: words.splice(0) };
+  return { name: token.value };
+}
+
+/** Settings that change nothing about which traffic a rule matches. */
+const CLI_HARMLESS = new Set(['auto-rule', 'connection-limit', 'max-connections', 'dpi', 'dpi-ssl', 'management']);
+
+/** Turns one CLI access-rule block into the SonicOS API's rule shape. */
+function cliAccessRule(block) {
+  const rule = { unrecognisedSettings: [] };
+  for (const [lineIndex, line] of block.lines.entries()) {
+    const words = [...line];
+    while (words.length > 0) {
+      const keyword = words.shift().value.toLowerCase();
+      const next = () => words.shift()?.value;
+      if (keyword === 'ipv4' || keyword === 'ipv6') rule.family = keyword;
+      else if (['from', 'to', 'action', 'name', 'comment', 'uuid'].includes(keyword)) rule[keyword] = next();
+      else if (keyword === 'source' || keyword === 'destination') {
+        if (!words[0]?.quoted && words[0]?.value.toLowerCase() === 'address') words.shift();
+        rule[keyword] = { ...rule[keyword], address: cliReference(words) };
+      } else if (keyword === 'port') rule.source = { ...rule.source, port: cliReference(words) };
+      else if (keyword === 'service') rule.service = cliReference(words);
+      else if (keyword === 'enable') rule.enable = true;
+      else if (keyword === 'no') {
+        if (next()?.toLowerCase() === 'enable') rule.enable = false;
+        words.length = 0;
+      } else if (keyword === 'schedule') rule.schedule = { name: next() };
+      else if (keyword === 'users') {
+        const list = next()?.toLowerCase();
+        const who = words.splice(0, words[0]?.value.match(/^(group|name)$/i) ? 2 : 1).map(token => token.value);
+        const value = who[0]?.toLowerCase();
+        if (value === 'all') rule.users = { ...rule.users, [list]: { all: true } };
+        else if (value !== 'none') rule.users = { ...rule.users, [list]: { name: who.join(' ') } };
+        if (list === 'excluded' && value === 'all') rule.users.excluded = { name: 'all' };
+      } else if (keyword === 'priority') {
+        const mode = next()?.toLowerCase();
+        rule.priority = mode === 'manual' ? { manual: next() } : { auto: true };
+      } else if (keyword === 'logging') rule.logging = true;
+      else if (keyword === 'reflexive') rule.reflexive = true;
+      else if (keyword === 'geo-ip-filter') rule.geo_ip_filter = true;
+      else if (keyword === 'botnet-filter') rule.botnet_filter = true;
+      else if (keyword === 'block') rule.block = true;
+      else if (CLI_HARMLESS.has(keyword)) {
+        // Their arguments reuse words like "source", so drop the rest of a sub-command line
+        if (lineIndex > 0) words.length = 0;
+      } else {
+        rule.unrecognisedSettings.push(keyword);
+        words.length = 0;
+      }
+    }
+  }
+  return rule;
 }
 
 /**
- * Parses nat-policy lines from CLI text.
- * Format: nat-policy ipv4 original-source <src> translated-source "<xlated>" inbound <in> outbound <out>
+ * Parses access-rule blocks from CLI text.
+ * Format: access-rule ipv4|ipv6 from <zone> to <zone> action <action> [match conditions]
+ * followed by optional indented sub-commands and `exit`.
  */
-function parseCliNatPolicies(lines, warnings) {
-  const natRules = [];
+function parseCliAccessRules(lines, warnings) {
+  const rules = { ipv4: [], ipv6: [] };
   let ruleIndex = 1;
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith('nat-policy ')) continue;
-
-    // Extract key-value pairs from the line
-    const origSrcMatch = trimmed.match(/original-source\s+(?:"([^"]+)"|(\S+))/i);
-    const xlatedSrcMatch = trimmed.match(/translated-source\s+(?:"([^"]+)"|(\S+))/i);
-    const origDstMatch = trimmed.match(/original-destination\s+(?:"([^"]+)"|(\S+))/i);
-    const xlatedDstMatch = trimmed.match(/translated-destination\s+(?:"([^"]+)"|(\S+))/i);
-    const inboundMatch = trimmed.match(/inbound\s+(\S+)/i);
-    const outboundMatch = trimmed.match(/outbound\s+(\S+)/i);
-
-    const origSrc = origSrcMatch ? (origSrcMatch[1] || origSrcMatch[2] || 'any') : 'any';
-    const xlatedSrc = xlatedSrcMatch ? (xlatedSrcMatch[1] || xlatedSrcMatch[2] || origSrc) : origSrc;
-    const origDst = origDstMatch ? (origDstMatch[1] || origDstMatch[2] || 'any') : 'any';
-    const xlatedDst = xlatedDstMatch ? (xlatedDstMatch[1] || xlatedDstMatch[2] || origDst) : origDst;
-    const srcZone = inboundMatch ? inboundMatch[1] : '';
-    const dstZone = outboundMatch ? outboundMatch[1] : '';
-
-    const srcTranslated = origSrc.toLowerCase() !== xlatedSrc.toLowerCase();
-    const dstTranslated = origDst.toLowerCase() !== xlatedDst.toLowerCase();
-
-    if (!srcTranslated && !dstTranslated) {
-      ruleIndex++;
+  for (const block of cliBlocks(lines, 'access-rule')) {
+    const rule = cliAccessRule(block);
+    if (!rule.family || !rule.from || !rule.to || !rule.action) {
+      warnings.push(createWarning('warning', 'access-rule', `Could not parse access-rule line: ${block.header}`,
+        'Review this rule by hand; it was not converted'));
       continue;
     }
-
-    let natType = 'source';
-    if (srcTranslated && dstTranslated) natType = 'source-and-destination';
-    else if (!srcTranslated && dstTranslated) natType = 'destination';
-
-    let translated_src = null;
-    if (srcTranslated) {
-      if (xlatedSrc.match(/^X\d+\s+IP$/i)) {
-        translated_src = { type: 'interface', addresses: [] };
-      } else {
-        translated_src = { type: 'dynamic-ip-pool', addresses: [xlatedSrc] };
-      }
-    }
-
-    natRules.push({
-      name: `NAT-${ruleIndex}`,
-      type: natType,
-      src_zones: srcZone ? [srcZone] : [],
-      dst_zones: dstZone ? [dstZone] : [],
-      src_addresses: [origSrc.toLowerCase() === 'any' ? 'any' : origSrc],
-      dst_addresses: [origDst.toLowerCase() === 'any' ? 'any' : origDst],
-      translated_src,
-      translated_dst: dstTranslated ? xlatedDst : null,
-      translated_port: null,
-      description: `SonicWall CLI NAT rule ${ruleIndex}`,
-      _rule_index: ruleIndex++,
-    });
+    rule.name = rule.name || `Rule-${ruleIndex}`;
+    ruleIndex++;
+    rules[rule.family].push(rule);
   }
 
-  return natRules;
+  return parseJsonAccessRules({ access_rules: rules }, warnings);
+}
+
+/**
+ * Parses nat-policy blocks from CLI text.
+ * Format: nat-policy ipv4 inbound <if> outbound <if> source <ref> translated-source <ref>
+ *         destination <ref> translated-destination <ref> service <ref> translated-service <ref>
+ * The older `original-source` / `original-destination` spelling is also read.
+ */
+function parseCliNatPolicies(lines, serviceObjects, warnings) {
+  const policies = { ipv4: [], ipv6: [] };
+  const references = ['source', 'destination', 'service', 'translated-source', 'translated-destination', 'translated-service'];
+
+  for (const [blockIndex, block] of cliBlocks(lines, 'nat-policy').entries()) {
+    const rule = {};
+    let family = 'ipv4';
+    let unknown = '';
+    for (const line of block.lines) {
+      const words = [...line];
+      while (words.length > 0) {
+        const keyword = words.shift().value.toLowerCase();
+        const field = keyword.replace('original-', '');
+        if (keyword === 'ipv4' || keyword === 'ipv6') family = keyword;
+        else if (['inbound', 'outbound', 'name', 'comment'].includes(keyword)) rule[keyword] = words.shift()?.value;
+        else if (references.includes(field)) rule[field.replace('-', '_')] = cliReference(words);
+        else if (keyword === 'enable') rule.enable = true;
+        else if (keyword === 'reflexive') rule.reflexive = true;
+        else if (keyword === 'no') {
+          if (words.shift()?.value.toLowerCase() === 'enable') rule.enable = false;
+        } else if (keyword === 'priority' || keyword === 'uuid') words.length = 0;
+        else {
+          unknown = keyword;
+          words.length = 0;
+        }
+      }
+    }
+    if (unknown) {
+      warnings.push(createWarning('warning', `nat/${rule.name || `NAT-${blockIndex + 1}`}`,
+        `NAT policy "${rule.name || `NAT-${blockIndex + 1}`}" not converted: unrecognised setting "${unknown}"`,
+        'Add the rule by hand if it is needed'));
+      continue;
+    }
+    // A translation naming the original object is no translation
+    for (const side of ['source', 'destination']) {
+      const original = rule[side]?.name || (rule[side]?.any ? 'any' : '');
+      const translated = rule[`translated_${side}`];
+      if (!translated || translated.name?.toLowerCase() === original.toLowerCase()) {
+        rule[`translated_${side}`] = { original: true };
+      }
+    }
+    rule.name = rule.name || `NAT-${blockIndex + 1}`;
+    policies[family].push(rule);
+  }
+
+  return parseJsonNatPolicies({ nat_policies: policies }, serviceObjects, warnings);
 }
 
 /**
@@ -1579,15 +1581,6 @@ function familyItems(section, family) {
     if (wrapped) return keys[0] === family ? safeArray(item[family]) : [];
     return family === 'ipv4' ? [item] : [];
   });
-}
-
-/**
- * Removes surrounding double quotes from a string.
- */
-function unquote(s) {
-  if (!s) return s;
-  if (s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1);
-  return s;
 }
 
 /**
