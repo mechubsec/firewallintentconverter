@@ -108,16 +108,18 @@ describe('SonicWall conditions the schema cannot express', () => {
   it.each([
     ['a specific automatic deny', { action: 'deny', source: { address: { name: 'h' }, port: { any: true } } }, true],
     ['an automatic deny of everything, which SonicOS puts last', { action: 'deny' }, false],
+    ['an automatic deny of everything from one source port', { action: 'deny', source: { address: { any: true }, port: { name: 'HTTPS' } } }, true, true],
+    ['an automatic deny of everything on a schedule', { action: 'deny', schedule: { name: 'Work Hours' } }, true, true],
     ['a disabled automatic deny', { action: 'deny', source: { address: { name: 'h' }, port: { any: true } }, enable: false }, false],
     ['an automatic deny of another zone pair', { action: 'deny', source: { address: { name: 'h' }, port: { any: true } }, to: 'DMZ' }, false],
     ['an automatic allow', { source: { address: { name: 'h' }, port: { any: true } } }, false],
-  ])('a manual allow whose order is unknown beside %s', (_label, automatic, disabled) => {
+  ])('a manual allow whose order is unknown beside %s', (_label, automatic, disabled, deactivated = automatic.enable === false) => {
     const result = parse({ ...CONFIG, access_rules: [
       rule('auto', { priority: { auto: true }, ...automatic }), rule('manual allow', { priority: { manual: 5 } }),
       rule('manual deny', { priority: { manual: 6 }, action: 'deny' }),
     ] });
     const byName = Object.fromEntries(result.intermediateConfig.security_policies.map(p => [p.name, p.disabled]));
-    expect(byName).toEqual({ 'manual allow': disabled, 'manual deny': false, auto: automatic.enable === false });
+    expect(byName).toEqual({ 'manual allow': disabled, 'manual deny': false, auto: deactivated });
     expect(result.warnings.some(item => /"manual allow".*"auto"/.test(item.message) && /order/.test(item.message) && !/mix manual/.test(item.message))).toBe(disabled);
   });
 

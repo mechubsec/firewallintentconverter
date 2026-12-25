@@ -708,12 +708,7 @@ function parseJsonAccessRules(config, warnings) {
     const logEnabled = rule.logging === true || rule.logging === 'enable' || rule.logging === 'enabled';
 
     // Schedule
-    let scheduleName = '';
-    if (rule.schedule && !rule.schedule.always_on) {
-      scheduleName = rule.schedule.name || rule.schedule || '';
-      if (typeof scheduleName !== 'string') scheduleName = '';
-    }
-    if (ALWAYS_SCHEDULE.test(scheduleName)) scheduleName = '';
+    const scheduleName = scheduleNameOf(rule);
 
     // Comment / description
     const comment = rule.comment || rule.description || '';
@@ -796,6 +791,13 @@ function parseJsonAccessRules(config, warnings) {
   return policies;
 }
 
+/** Name of the schedule that limits a rule, or '' when it is always on or has no name. */
+function scheduleNameOf(rule) {
+  if (!rule.schedule || rule.schedule.always_on) return '';
+  const name = rule.schedule.name || rule.schedule;
+  return typeof name !== 'string' || ALWAYS_SCHEDULE.test(name) ? '' : name;
+}
+
 /**
  * Warns when one zone pair mixes numbered and automatic priorities: their relative order is unknown.
  * Returns, for each numbered allow, the automatic denies that may come before it on the SonicWall.
@@ -803,8 +805,9 @@ function parseJsonAccessRules(config, warnings) {
 function checkMixedPriority(rules, manualPriority, warnings) {
   const unknownOrder = new Map();
   // SonicOS places automatic rules by how specific they are, so a deny of everything comes last
-  const deniesAll = rule => [resolveAddress(rule.source?.address), resolveAddress(rule.destination?.address), resolveService(rule.service)]
-    .every(names => names.includes('any'));
+  const deniesAll = rule => unexpressedConditions(rule, scheduleNameOf(rule)).length === 0
+    && [resolveAddress(rule.source?.address), resolveAddress(rule.destination?.address), resolveService(rule.service)]
+      .every(names => names.includes('any'));
   const isAllow = rule => /^(allow|permit)$/i.test(rule.action);
   const pairs = new Map();
   for (const rule of rules) {
@@ -1096,6 +1099,8 @@ function parseJsonNatPolicies(config, context, warnings) {
     else if (translatedService === null || translatedService?.port.includes('-')) reason = 'its translated service is not a single port';
     else if (translatedService && isOriginal(rule.translated_destination)) {
       reason = 'it translates a port without translating the destination';
+    } else if (translatedService && translatedService.protocol !== match?.protocol) {
+      reason = 'its original and translated service use different protocols';
     } else if (ipv6Set.has(rule) && resolveNatAddress(source) === 'any' && resolveNatAddress(destination) === 'any') {
       reason = 'an IPv6-only any-to-any match would also take IPv4';
     }

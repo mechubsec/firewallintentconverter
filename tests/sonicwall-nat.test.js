@@ -13,11 +13,17 @@ const parse = rules => parseSonicWallConfig(JSON.stringify({
   zones: [{ name: 'LAN', security_type: 'trusted' }, { name: 'WAN', security_type: 'untrusted' }],
   address_objects: [{ ipv4: { name: 'pub', host: { ip: '203.0.113.10' } } }, { ipv4: { name: 'web1', host: { ip: '192.0.2.10' } } },
     { ipv4: { name: 'partner', host: { ip: '198.51.100.7' } } }],
-  service_objects: [{ name: 'alt', tcp: { begin: 8443, end: 8443 } }],
+  service_objects: [{ name: 'alt', tcp: { begin: 8443, end: 8443 } }, { name: 'altUdp', udp: { begin: 443, end: 443 } }],
   nat_policies: rules,
 }));
 
 describe('SonicWall NAT policies from the API', () => {
+  it.each([['another protocol', { name: 'altUdp' }], ['any service', ANY]])('leaves out a port translation from %s', (_, service) => {
+    const { intermediateConfig, warnings } = parse([nat('n1', { service, translated_service: { name: 'alt' } })]);
+    expect(intermediateConfig.nat_rules).toEqual([]);
+    expect(warnings.map(item => item.message).join('\n')).toMatch(/"n1" not converted: its original and translated service use different protocols/);
+  });
+
   it('keeps the source, destination and service match of a rule', () => {
     const { intermediateConfig } = parse([nat('n1', { source: { name: 'partner' }, service: { name: 'HTTPS' }, translated_service: { name: 'alt' } })]);
     expect(intermediateConfig.nat_rules[0]).toMatchObject({
