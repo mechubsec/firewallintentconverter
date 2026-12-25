@@ -117,13 +117,15 @@ function parseJsonFormat(text, warnings) {
   const addressGroups = parseJsonAddressGroups(config, warnings);
   const serviceObjects = parseJsonServiceObjects(config, warnings);
   const serviceGroups = parseJsonServiceGroups(config, warnings);
+  const declaredServices = new Set([...safeArray(config.service_objects), ...serviceGroups]
+    .map(entry => entry.name).filter(Boolean));
   const securityPolicies = parseJsonAccessRules(config, warnings);
-  const natRules = parseJsonNatPolicies(config, serviceObjects, warnings);
+  const natRules = parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings);
   const staticRoutes = parseJsonRoutePolicies(config, addressObjects, warnings);
 
   deactivateUnfaithfulRules(securityPolicies, {
     addressObjects, addressGroups, serviceObjects, serviceGroups,
-    unfaithfulServices: unexpressedServiceNames(config, serviceObjects),
+    declaredServices,
   }, warnings);
 
   // Normalize interfaces to standard schema
@@ -615,13 +617,6 @@ function parseServiceDefinition(svc) {
   return ['tcp', 'udp'].includes(protocol) ? withPorts(protocol, svc.port_range) : null;
 }
 
-/** Names (raw and Junos-mapped) of service objects that were skipped. */
-function unexpressedServiceNames(config, serviceObjects) {
-  const parsed = new Set(serviceObjects.map(service => service.name));
-  const skipped = safeArray(config.service_objects).map(svc => svc?.name).filter(name => name && !parsed.has(name));
-  return new Set(skipped.flatMap(name => [name, mapAppToJunos(name) || name]));
-}
-
 /**
  * Parses service groups from SonicWall JSON export.
  */
@@ -677,8 +672,9 @@ function parseJsonAccessRules(config, warnings) {
   allRules.sort((a, b) => rank(a) - rank(b));
   warnMixedPriority(allRules, manualPriority, warnings);
 
+  const uniqueName = uniqueNamer('security-rule', warnings);
   for (const rule of allRules) {
-    const ruleName = rule.name || rule.comment || `Rule-${ruleIndex}`;
+    const ruleName = uniqueName(rule.name || rule.comment || `Rule-${ruleIndex}`);
     const uuid = rule.uuid || '';
 
     // Zones
@@ -893,11 +889,64 @@ function incompleteGroups(groups, isComplete) {
 }
 
 /**
+ * Points rule services at what will be emitted. A custom object or group wins
+ * over a built-in of the same name, so one named like a Junos predefined is
+ * renamed; otherwise the converter would substitute the predefined ports.
+ */
+function resolveServiceReferences(policies, serviceObjects, serviceGroups, declaredNames, warnings) {
+  const outputNames = new Map();
+  const taken = new Set(declaredNames);
+  for (const name of declaredNames) {
+    const predefined = JUNOS_PREDEFINED_APPS.has(name) || mapAppToJunos(name) || mapAppToJunos(name, 'sonicwall');
+    let output = name;
+    if (predefined) {
+      output = `${name}-custom`;
+      while (taken.has(output)) output += '-custom';
+      taken.add(output);
+      warnings.push(createWarning('info', `service/${name}`,
+        `Service "${name}" is defined on the SonicWall, so it was renamed "${output}" to keep its own ports`,
+        'Verify the application definition'));
+    }
+    outputNames.set(name, output);
+  }
+  const rename = name => outputNames.get(name) ?? name;
+  for (const service of serviceObjects) service.name = rename(service.name);
+  for (const group of serviceGroups) {
+    group.name = rename(group.name);
+    group.members = group.members.map(rename);
+  }
+  for (const policy of policies) {
+    policy.services = policy.services.map(name => (
+      name === 'any' ? name : outputNames.get(name) ?? mapAppToJunos(name) ?? name
+    ));
+  }
+}
+
+/** Returns a function that suffixes repeated names (Junos needs unique ones) and warns. */
+function uniqueNamer(kind, warnings) {
+  const used = new Set();
+  const nextSuffix = new Map();
+  return name => {
+    let unique = name;
+    let suffix = nextSuffix.get(name) ?? 2;
+    while (used.has(unique)) unique = `${name}-${suffix++}`;
+    nextSuffix.set(name, suffix);
+    used.add(unique);
+    if (unique !== name) {
+      warnings.push(createWarning('warning', `${kind}/${unique}`,
+        `Duplicate name "${name}": one entry was renamed "${unique}"`, 'Check which entry is which'));
+    }
+    return unique;
+  };
+}
+
+/**
  * Disables every rule that would match more (or, for a deny, stop matching) once
  * converted, names why in a warning, and prunes undefined address-group members.
  */
 function deactivateUnfaithfulRules(policies, objects, warnings) {
-  const { addressObjects, addressGroups, serviceObjects, serviceGroups, unfaithfulServices } = objects;
+  const { addressObjects, addressGroups, serviceObjects, serviceGroups, declaredServices } = objects;
+  resolveServiceReferences(policies, serviceObjects, serviceGroups, declaredServices, warnings);
 
   // SRX dns-name has no wildcard form, so a wildcard FQDN cannot be matched faithfully.
   const addresses = new Set(addressObjects.filter(obj => !String(obj.value).startsWith('*.')).map(obj => obj.name));
@@ -910,7 +959,7 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
     const mapped = mapServiceToJunos(name, 'sonicwall');
     return mapped === 'any' || JUNOS_PREDEFINED_APPS.has(mapped);
   };
-  const completeService = name => !unfaithfulServices.has(name) && (services.has(name) || predefinedService(name));
+  const completeService = name => services.has(name) || predefinedService(name);
   const badServiceGroups = incompleteGroups(serviceGroups, completeService);
   const serviceGroupNames = new Set(serviceGroups.map(group => group.name));
   const knownService = name => name === 'any'
@@ -947,7 +996,7 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
  * Parses NAT policies from SonicWall JSON export.
  * Handles source NAT (masquerade/pool), destination NAT, and combined cases.
  */
-function parseJsonNatPolicies(config, serviceObjects, warnings) {
+function parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings) {
   const natRules = [];
   const natPolicies = config.nat_policies;
   let ruleIndex = 1;
@@ -957,13 +1006,14 @@ function parseJsonNatPolicies(config, serviceObjects, warnings) {
   const allRules = [...ipv4Rules, ...ipv6Rules];
 
   const ipv6Set = new Set(ipv6Rules);
+  const uniqueName = uniqueNamer('nat', warnings);
   for (const rule of allRules) {
     const name = rule.name || rule.comment || `NAT-${ruleIndex}`;
     const source = rule.source ?? rule.original_source;
     const destination = rule.destination ?? rule.original_destination;
 
-    const match = natServiceMatch(rule.service, serviceObjects);
-    const translatedService = natServiceMatch(rule.translated_service, serviceObjects);
+    const match = natServiceMatch(rule.service, serviceObjects, declaredServices);
+    const translatedService = natServiceMatch(rule.translated_service, serviceObjects, declaredServices);
     let reason = '';
     if (isSwitchedOff(rule)) reason = 'it is disabled on the SonicWall';
     else if (![source, destination, rule.translated_source, rule.translated_destination]
@@ -1030,7 +1080,7 @@ function parseJsonNatPolicies(config, serviceObjects, warnings) {
     }
 
     natRules.push({
-      name,
+      name: uniqueName(name),
       type: natType,
       src_zones: srcZone ? [srcZone] : [],
       dst_zones: dstZone ? [dstZone] : [],
@@ -1127,8 +1177,8 @@ function parseCliFormat(text, warnings) {
 
   const addressObjects = parseCliAddressObjects(lines, warnings);
   const addressGroups = parseCliGroups(lines, 'address');
-  const unfaithfulServices = new Set();
-  const serviceObjects = parseCliServiceObjects(lines, warnings, unfaithfulServices);
+  const skippedServices = new Set();
+  const serviceObjects = parseCliServiceObjects(lines, warnings, skippedServices);
   const serviceGroups = parseCliGroups(lines, 'service').map(({ name, members }) => ({ name, members, description: '' }));
   for (const line of lines) {
     if (!/^\s*route-policy\s/i.test(line)) continue;
@@ -1136,9 +1186,12 @@ function parseCliFormat(text, warnings) {
       'Add this route by hand'));
   }
   const securityPolicies = parseCliAccessRules(lines, warnings);
-  const natRules = parseCliNatPolicies(lines, serviceObjects, warnings);
+  const declaredServices = new Set([
+    ...[...serviceObjects, ...serviceGroups].map(entry => entry.name), ...skippedServices,
+  ]);
+  const natRules = parseCliNatPolicies(lines, serviceObjects, declaredServices, warnings);
   deactivateUnfaithfulRules(securityPolicies, {
-    addressObjects, addressGroups, serviceObjects, serviceGroups, unfaithfulServices,
+    addressObjects, addressGroups, serviceObjects, serviceGroups, declaredServices,
   }, warnings);
   const zones = inferCliZones(securityPolicies, addressObjects);
 
@@ -1325,7 +1378,7 @@ function parseCliServiceObjects(lines, warnings, skipped) {
     const [protocol, begin, end] = at < 0 ? [] : words.slice(at);
     const portRange = protocol ? parsePortRange({ begin, end }) : null;
     if (!portRange) {
-      skipped.add(name).add(mapAppToJunos(name) || name);
+      skipped.add(name);
       warnings.push(createWarning('warning', `service/${name}`,
         `Service object "${name}" skipped: only TCP and UDP port ranges are read from CLI text`,
         'Define the application by hand before enabling rules that use it'));
@@ -1502,7 +1555,7 @@ function parseCliAccessRules(lines, warnings) {
  *         destination <ref> translated-destination <ref> service <ref> translated-service <ref>
  * The older `original-source` / `original-destination` spelling is also read.
  */
-function parseCliNatPolicies(lines, serviceObjects, warnings) {
+function parseCliNatPolicies(lines, serviceObjects, declaredServices, warnings) {
   const policies = { ipv4: [], ipv6: [] };
   const references = ['source', 'destination', 'service', 'translated-source', 'translated-destination', 'translated-service'];
 
@@ -1547,7 +1600,7 @@ function parseCliNatPolicies(lines, serviceObjects, warnings) {
     policies[family].push(rule);
   }
 
-  return parseJsonNatPolicies({ nat_policies: policies }, serviceObjects, warnings);
+  return parseJsonNatPolicies({ nat_policies: policies }, serviceObjects, declaredServices, warnings);
 }
 
 /**
@@ -1620,47 +1673,17 @@ function resolveAddress(addrField) {
 }
 
 /**
- * Resolves a SonicWall service field to an array of service names.
- * Handles { any: true }, { name: "svcName" }, and arrays.
+ * Resolves a SonicWall service field to an array of source service names
+ * (mapped to Junos later, once the custom definitions are known).
  */
 function resolveService(svcField) {
   if (!svcField) return ['any'];
-
   if (svcField.any === true || svcField.any === 'true') return ['any'];
-
-  if (svcField.name) {
-    const name = svcField.name;
-    // Try mapping well-known service names
-    const mapped = mapAppToJunos(name);
-    return [mapped || name];
-  }
-
-  if (svcField.group) return [svcField.group];
-
-  // Array of service entries
-  if (Array.isArray(svcField)) {
-    const result = [];
-    for (const item of svcField) {
-      if (typeof item === 'string') {
-        const mapped = mapAppToJunos(item);
-        result.push(mapped || item);
-      } else if (item?.name) {
-        const mapped = mapAppToJunos(item.name);
-        result.push(mapped || item.name);
-      } else if (item?.group) {
-        result.push(item.group);
-      }
-    }
-    return result.length > 0 ? result : ['any'];
-  }
-
-  if (typeof svcField === 'string') {
-    if (svcField.toLowerCase() === 'any') return ['any'];
-    const mapped = mapAppToJunos(svcField);
-    return [mapped || svcField];
-  }
-
-  return ['any'];
+  const names = safeArray(svcField)
+    .map(item => (typeof item === 'string' ? item : item?.name ?? item?.group))
+    .filter(name => typeof name === 'string' && name)
+    .map(name => (name.toLowerCase() === 'any' ? 'any' : name));
+  return names.length > 0 ? names : ['any'];
 }
 
 /**
@@ -1688,11 +1711,12 @@ const BUILTIN_NAT_SERVICES = {
  * Resolves a NAT service field: undefined for any/original, { protocol, port }
  * for one TCP/UDP service, null when it cannot be expressed.
  */
-function natServiceMatch(field, serviceObjects) {
+function natServiceMatch(field, serviceObjects, declaredServices) {
   if (!field || field.any === true || field.original === true) return undefined;
   if (typeof field === 'string' && /^(any|original)$/i.test(field)) return undefined;
   const name = typeof field === 'string' ? field : field.name;
   const service = serviceObjects.find(item => item.name === name);
+  if (!service && declaredServices.has(name)) return null;
   if (!service) return Object.hasOwn(BUILTIN_NAT_SERVICES, name) ? BUILTIN_NAT_SERVICES[name] : null;
   if (!['tcp', 'udp'].includes(service.protocol) || service.port_range === 'any') return null;
   return { protocol: service.protocol, port: service.port_range };

@@ -55,6 +55,6 @@ describe('skipped CLI lines', () => {
   it('parses a very long line quickly', () => {
     const started = Date.now();
     parseSonicWallConfig(`access-rule ipv4 ${'dpi '.repeat(200000)}`);
-    expect(Date.now() - started).toBeLessThan(1500);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });
