@@ -272,6 +272,12 @@ describe('address mapping', () => {
     expect(Date.now() - started).toBeLessThan(10000);
   }, 60000);
 
+  it.each(['h 10.0.0.1/0', 'h 10.1.2.3/4', 'h 10.1.2.3 0.0.0.0 10.9.9.9/7', 'h 2001:470::5/8'])('restores a host written with a very short mask: %s', (text) => {
+    const { text: hidden, replacements } = replaceAddresses(text);
+    expect(hidden).not.toMatch(/10\.1\.2\.3|10\.0\.0\.1|10\.9\.9\.9|2001:470/);
+    expect(restoreSanitized(hidden, replacements)).toEqual({ text, unresolved: [] });
+  });
+
   it('knows a table saved by an earlier version by its missing blocks', () => {
     expect(isLegacyTable([{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }])).toBe(true);
     expect(isLegacyTable(replaceAddresses('h 192.168.7.7').replacements)).toBe(false);

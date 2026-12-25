@@ -13,7 +13,7 @@ import { useUndoContext } from '../contexts/UndoContext.jsx';
 import { useConversionContext } from '../contexts/ConversionContext.jsx';
 import useUndoRedo from './useUndoRedo.js';
 import { parseConfig, hideConfig } from '../utils/engine.js';
-import { oldHiddenTextRefusal } from '../utils/address-map.js';
+import { hiddenTextRefusal } from '../utils/address-map.js';
 
 // ---------------------------------------------------------------------------
 // Helper: stable rule identity key
@@ -102,7 +102,7 @@ export default function useConfig() {
     const rawText = overrideText || configState.configText;
     if (!rawText.trim()) return;
     // Refused before anything is reset: the loaded project stays as it is
-    const refusal = oldHiddenTextRefusal(rawText, configState);
+    const refusal = hiddenTextRefusal(rawText, configState);
     if (refusal) {
       uiDispatch({ type: 'SET_FIELD', field: 'error', value: `Parse error: ${refusal}` });
       return;

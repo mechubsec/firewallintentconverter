@@ -8,7 +8,7 @@
 import { detectVendor } from '../../src/parsers/parser-utils.js';
 import { normalizeConversionOutput } from '../../src/conversion/conversion-output.js';
 import { redactConfigSecrets } from './secret-detection.js';
-import { isAddressLiteral, oldHiddenTextRefusal, replaceAddresses } from './address-map.js';
+import { hiddenTextRefusal, isAddressLiteral, replaceAddresses } from './address-map.js';
 
 function normalizeEngineOutput(output, format) {
   if (format === 'set' && Array.isArray(output?.commands)) {
@@ -181,13 +181,13 @@ const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopbac
  * @param {{hiddenText?: string|null, sanitizationTable?: Array<object>|null}} state
  * @param {Array<Array<object>>} [otherTables]
  * @returns {{sanitizedText: string, replacements: Array<object>, reused?: boolean}}
- * @throws {Error} For edited hidden text of an earlier version.
+ * @throws {Error} For other text that holds placeholders of the table.
  */
 export function hideConfig(text, state, otherTables) {
   if (text === state.hiddenText && state.sanitizationTable) {
     return { sanitizedText: text, replacements: state.sanitizationTable, reused: true };
   }
-  const refusal = oldHiddenTextRefusal(text, state);
+  const refusal = hiddenTextRefusal(text, state);
   if (refusal) throw new Error(refusal);
   return sanitizeConfig(text, otherTables);
 }

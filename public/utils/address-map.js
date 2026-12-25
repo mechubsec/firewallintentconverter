@@ -427,21 +427,25 @@ export function isLegacyTable(table) {
 }
 
 /**
- * Why `text` must not be hidden: it is edited hidden text of an earlier version, whose
- * placeholders look like real addresses and would be recorded as originals.
+ * Why `text` must not be hidden: it holds placeholders of the table that hiding it would
+ * replace, as edited hidden text does. Their originals would be lost, and placeholders of
+ * an earlier version, which look like real addresses, would be recorded as originals.
  * @param {string} text - Text about to be hidden.
  * @param {{hiddenText?: string|null, sanitizationTable?: Array<object>|null}} state
  * @returns {string|null}
  */
-export function oldHiddenTextRefusal(text, { hiddenText, sanitizationTable: table }) {
-  if (text === hiddenText || !isLegacyTable(table)) return null;
+export function hiddenTextRefusal(text, { hiddenText, sanitizationTable: table }) {
+  if (text === hiddenText || !table) return null;
   const present = new Set(text.match(ADDRESS_RE));
   const entries = table.filter(entry => entry.restore && ADDRESS_TYPES.has(entry.type));
   const count = key => entries.filter(entry => present.has(entry[key].split('/')[0])).length;
   const placeholders = count('placeholder');
-  if (placeholders * 2 < entries.length || placeholders <= count('original')) return null;
-  return 'This text still holds placeholders from a project saved by an earlier version. '
-    + 'Load the original configuration, or reload the page first if this is a new one.';
+  if (placeholders === 0) return null;
+  // Old placeholders can also be real addresses, so a few of them prove nothing.
+  const legacy = isLegacyTable(table);
+  if (legacy && (placeholders * 2 < entries.length || placeholders <= count('original'))) return null;
+  return `This text still holds placeholders${legacy ? ' from a project saved by an earlier version' : ''}, and their addresses would be lost. `
+    + 'Load the original configuration with your changes, or reload the page first if this is another configuration.';
 }
 
 /** True when the text is nothing but an IPv4 or IPv6 address, with or without a prefix. */
@@ -538,6 +542,8 @@ function restoreAddress(token, parsed, prefix, { exact, blocks, conflicts }) {
   if (!block) return exact.has(token) && (prefix ?? bits) === bits ? exact.get(token) : null;
   if (block.conflict) return null;
   const offset = value - block.synthetic;
+  // A host written with a summary's mask (10.0.0.1/0): the source says so, nothing is derived.
+  if (prefix !== null && prefix < FAMILY[family].shortest && offset !== 0n && exact.has(token)) return exact.get(token);
   if (block.supernet) {
     // Between the ends of a supernet lie its repositioned contents, not its own offsets.
     const margin = sizeOf(family, pad);

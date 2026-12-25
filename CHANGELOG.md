@@ -32,8 +32,8 @@ All notable changes to this project will be documented in this file.
   new config's addresses. The output is now dropped when a config is parsed,
   changed text is sanitized, a merge slot is parsed or removed, or merge mode
   changes. Parsing or sanitizing unchanged hidden text keeps its originals.
-  Edited hidden text, or hidden text from elsewhere, is treated as new: its
-  placeholders are reported as unrestored.
+  Edited hidden text is refused, because its addresses would be lost: change the
+  original configuration instead.
 - A project saved by an earlier version is recognised: exports warn that its
   addresses can be wrong and Push to device refuses. Parse the original
   configuration again; its edited hidden text is refused.

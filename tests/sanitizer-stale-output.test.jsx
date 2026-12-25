@@ -90,25 +90,30 @@ describe('an output is only restored with the table it was made from', () => {
     expect(exported()).toMatchObject({ problem: null, text: line('10.1.1.5') });
   });
 
-  it('warns and refuses push for edited hidden text', async () => {
-    paste(`${store.state.config.configText}\n${line('172.16.9.9')}`);
+  const otherHidden = sanitizeConfig(`${line('192.168.50.5')}\n${line('172.16.9.9')}`).sanitizedText;
+  it.each([
+    ['Parse', 'its edited hidden text', () => `${store.state.config.configText}\n${line('172.16.9.9')}`, parse],
+    ['Sanitize', 'its edited hidden text', () => `${store.state.config.configText}\n${line('172.16.9.9')}`, async () => render(useConfig).handleSanitize()],
+    ['Parse', 'the hidden text of another config', () => otherHidden, parse],
+  ])('refuses to %s %s and changes nothing', async (_, __, text, step) => {
+    const { intermediateConfig, sanitizationTable } = store.state.config;
+    paste(text());
+    await step();
+    expect(store.ui.find(action => action.field === 'error').value).toMatch(/still holds placeholders.*original configuration/);
+    expect(store.state.config.sanitizationTable).toBe(sanitizationTable);
+    expect(store.state.config.intermediateConfig).toBe(intermediateConfig);
+    expect(exported()).toMatchObject({ problem: null, text: line('10.1.1.5') });
+  });
+
+  it('warns and refuses push when hidden text is parsed without its table', async () => {
+    store.state.config = { ...config.initialState };
+    paste(otherHidden);
     await parse();
     convert();
-    expect(exported().text).not.toContain('10.1.1.5');
-    expect(exported().text).toContain('172.16.9.9');
     expect(exported().problem).toMatch(/could not be restored.*can be incomplete.*original configuration/);
     store.fetch = vi.fn();
     await render(usePush).loadConfig('lab');
     expect(store.fetch).not.toHaveBeenCalled();
-  });
-
-  it('never gives the hidden text of another config the addresses of this one', async () => {
-    const other = sanitizeConfig(`${line('192.168.50.5')}\n${line('172.16.9.9')}`).sanitizedText;
-    paste(other);
-    await parse();
-    convert();
-    expect(exported().text).not.toContain('10.1.1.5');
-    expect(exported().problem).not.toBeNull();
   });
 });
 
@@ -235,6 +240,16 @@ describe('merge mode', () => {
     const after = store.state.merge.configSlots[0];
     expect(after.configText).toBe(before.configText);
     expect(after.sanitizationTable).toEqual(before.sanitizationTable);
+  });
+
+  it('refuses to parse the edited hidden text of a slot and changes nothing', async () => {
+    await merging();
+    const { sanitizationTable, intermediateConfig, configText } = store.state.merge.configSlots[0];
+    store.state.merge = merge.mergeReducer(store.state.merge, { type: 'UPDATE_SLOT', index: 0, slot: { configText: `${configText}\n${line('172.16.9.9')}` } });
+    await appProp('onParseSlot')(0);
+    expect(store.ui.find(action => action.field === 'error').value).toMatch(/still holds placeholders/);
+    expect(store.state.merge.configSlots[0]).toMatchObject({ sanitizationTable, intermediateConfig });
+    expect(store.state.conv.srxOutput).not.toBeNull();
   });
 
   it.each([
