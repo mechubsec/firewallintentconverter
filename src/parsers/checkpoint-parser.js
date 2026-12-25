@@ -78,9 +78,6 @@ export function parseCheckPointConfig(configText) {
 
   // 7. Parse NAT rulebase
   const natRules = parseNatRulebase(configJson, uidMap, autoNatRows, warnings);
-  // Junos needs distinct policy and rule names; Check Point does not
-  makeNamesUnique(securityPolicies, 'rule', warnings);
-  makeNamesUnique(natRules, 'nat', warnings);
 
   // 8. Derive zones from gateway topology
   const zones = deriveZones(configJson, uidMap, natRules.length > 0, warnings);
@@ -1009,6 +1006,7 @@ function parseRulebase(configJson, uidMap, warnings) {
   };
 
   // Process each rulebase
+  const emitted = [];
   for (const { source, layerName } of rulebases) {
     warnPartialExport(source, `rulebase/${layerName}`, warnings);
     const flatRules = flattenRulebase(source.rulebase, context, layerName, '', new Set());
@@ -1017,11 +1015,20 @@ function parseRulebase(configJson, uidMap, warnings) {
     if (Number(source.from) > 1) allowLimits.push('earlier rules are missing from this partial export');
     for (const rule of flatRules) {
       rule._allowLimits = [...(rule._allowLimits || []), ...allowLimits];
-      const policy = buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings);
-      if (policy) {
-        policies.push(policy);
-        ruleIndex++;
-      }
+      emitted.push({ rule, layerName });
+    }
+  }
+
+  // Junos needs distinct names and Check Point does not; rename before any warning names a rule
+  const named = emitted.filter(({ rule }) => !rule._inlineExpanded).map(({ rule }) => rule);
+  named.forEach((rule, position) => { rule.name ||= `Rule-${position + 1}`; });
+  makeNamesUnique(named, 'rule', warnings);
+
+  for (const { rule, layerName } of emitted) {
+    const policy = buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings);
+    if (policy) {
+      policies.push(policy);
+      ruleIndex++;
     }
   }
 
@@ -1408,6 +1415,11 @@ function parseNatRulebase(configJson, uidMap, autoNatRows, warnings) {
   }
   if (configJson['nat-rulebase']) warnPartialExport(configJson['nat-rulebase'], 'nat', warnings);
 
+  // Same for NAT rows, including the ones that end up left out
+  const rows = flatRulebases.flat();
+  rows.forEach((row, position) => { row.name ||= `NAT-${position + 1}`; });
+  makeNamesUnique(rows, 'nat', warnings);
+
   for (const flatRules of flatRulebases) {
     const built = [];
     for (const rule of flatRules) {
@@ -1447,7 +1459,8 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
     ...flattenNatRulebase(configJson['nat-rules']),
   // An exemption row says nothing about whether the object's own translation is listed
   ].filter(row => row['auto-generated'] !== false
-    && !(row['auto-generated'] === undefined && isOriginalObject(row['translated-source'], uidMap)));
+    && !(row['auto-generated'] === undefined
+    && (isOriginalObject(row['translated-source'], uidMap) || isSameCell(row, 'source'))));
   const covered = new Set(listed.flatMap(row => (
     ['original-source', 'original-destination'].map(cell => extractUidString(row[cell]))
   )));
@@ -1862,6 +1875,12 @@ function resolveDirectionalStaticNat(rules, warnings, uidMap) {
   return converted.filter(Boolean);
 }
 
+/** True when a NAT row's translated cell repeats its original object. */
+function isSameCell(row, cell) {
+  const original = extractUidString(row[`original-${cell}`]);
+  return original !== '' && extractUidString(row[`translated-${cell}`]) === original;
+}
+
 /** Lists the parts of a NAT rule's original match and scope that the converted rule would lose. */
 function unexpressedNatConditions(rule, uidMap) {
   const reasons = [];
@@ -1878,6 +1897,11 @@ function unexpressedNatConditions(rule, uidMap) {
     const refs = [rule[cell] || []].flat();
     if (refs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
     reasons.push(...unexpressedObjects(refs, uidMap, false, new Set()));
+  }
+  // Junos NAT matches and pools need prefixes, not names
+  for (const cell of ['original-source', 'original-destination', 'translated-source', 'translated-destination']) {
+    const obj = resolveUid(rule[cell], uidMap);
+    if (obj?.type === 'dns-domain') reasons.push(`FQDN object "${formatObjectReferenceName(obj)}"`);
   }
   return reasons;
 }
@@ -1907,9 +1931,16 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   const transDst = resolveTranslated(rule['translated-destination'], origDst, 'nat/trans-dst');
   const transSvc = resolveTranslated(rule['translated-service'], origSvc, 'nat/trans-svc');
 
-  // "Original" in every translated column exempts the traffic from NAT
-  const isExemption = isOriginalObject(rule['translated-source'], uidMap)
-    && ['translated-destination', 'translated-service'].every(cell => !rule[cell] || isOriginalObject(rule[cell], uidMap));
+  // "Original" (or the original object itself) in every translated column exempts the traffic
+  // from NAT. An automatic row naming the object itself hides it behind an address this export
+  // does not give.
+  const namesItself = !rule._behindGateway && isSameCell(rule, 'source')
+    && !isOriginalObject(rule['translated-source'], uidMap) && !isUnrestricted(rule['original-source'], uidMap);
+  const isIdentity = !rule._behindGateway && (namesItself || isOriginalObject(rule['translated-source'], uidMap))
+    && ['destination', 'service'].every(cell => !rule[`translated-${cell}`]
+      || isOriginalObject(rule[`translated-${cell}`], uidMap) || isSameCell(rule, cell));
+  const unknownHide = isIdentity && namesItself && rule['auto-generated'] === true;
+  const isExemption = isIdentity && !unknownHide;
 
   // Determine NAT type from method field
   const method = (rule.method || '').toLowerCase();
@@ -1952,6 +1983,7 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   }
 
   const reasons = unexpressedNatConditions(rule, uidMap);
+  if (unknownHide) reasons.push('unknown hide address');
   // The static rows carry their own source and service checks
   if (!staticDirection) {
     if (!isUnrestricted(rule['original-service'] || 'any', uidMap)) reasons.push('a service restriction');
@@ -1959,8 +1991,11 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   }
   if (reasons.length > 0) {
     const name = rule.name || `NAT-${ruleIndex}`;
+    const [kind, consequence] = isExemption
+      ? ['NAT exemption', 'traffic that was exempt may now be translated by a later NAT rule']
+      : ['NAT rule', 'a later NAT rule may translate that traffic'];
     warnings.push(createWarning('warning', `nat/${name}`,
-      `NAT rule "${name}" (cannot express: ${reasons.join('; ')}) not converted; a later NAT rule may translate that traffic`,
+      `${kind} "${name}" (cannot express: ${reasons.join('; ')}) not converted; ${consequence}`,
       'Add the rule by hand, and check the rules after it'));
     return null;
   }

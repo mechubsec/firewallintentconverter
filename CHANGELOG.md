@@ -24,8 +24,11 @@ and is untested against a real export.
   because of its name alone, and a bare (non-list) cell is no longer read as any.
 - Check Point NAT is left out with a warning when it is installed only on
   specific gateways, is negated, restricts the service (outside static rows),
-  restricts the source of destination NAT, or matches objects that cannot be
-  converted. A later NAT rule may then translate that traffic.
+  restricts the source of destination NAT, uses an FQDN object, hides behind an
+  unknown address, or matches objects that cannot be converted. A later NAT
+  rule may then translate that traffic.
+- A Check Point NAT rule translating an object to itself is an exemption
+  (`source-nat off`), not interface NAT.
 
 ### Fixed
 - Check Point automatic NAT defined only on objects was lost, and automatic hide

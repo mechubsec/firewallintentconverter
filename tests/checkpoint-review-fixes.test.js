@@ -251,3 +251,60 @@ describe('NAT that cannot be expressed exactly', () => {
       .toEqual([['lan', 'lan', 'no-nat'], ['lan', 'any', 'interface']]);
   });
 });
+
+describe('warnings name the rule as it appears in the output', () => {
+  it('for duplicate access rule names', () => {
+    const { warnings } = parse({ rulebase: [rule(), rule({ action: 'drp', 'service-negate': true })] });
+    const deactivated = warnings.filter((warning) => warning.message.includes('deactivated'));
+    expect(deactivated.map((warning) => warning.message.match(/Rule "([^"]+)"/)[1])).toEqual(['r-2']);
+  });
+
+  it('for duplicate and unnamed NAT rule names', () => {
+    const row = { type: 'nat-rule', method: 'hide', 'original-source': 'net', 'translated-source': 'web' };
+    const bad = { ...row, 'original-service': 'https' };
+    for (const [rows, kept, dropped] of [
+      [[{ ...row, name: 'n' }, { ...bad, name: 'n' }], 'n', 'n-2'],
+      [[bad, row], 'NAT-2', 'NAT-1'],
+    ]) {
+      const { intermediateConfig, warnings } = parse({ 'nat-rulebase': { rulebase: rows } });
+      expect(intermediateConfig.nat_rules.map((each) => each.name)).toEqual([kept]);
+      expect(warnings.map((warning) => warning.message).join('\n')).toContain(`NAT rule "${dropped}"`);
+    }
+  });
+});
+
+describe('identity translation', () => {
+  const identity = { type: 'nat-rule', name: 'same', method: 'hide', 'original-source': 'net', 'translated-source': 'net' };
+  const zones = [{ name: 'trust', interfaces: [] }, { name: 'untrust', interfaces: [] }];
+
+  it('turns a manual row into source-nat off', () => {
+    const { intermediateConfig } = parse({ 'nat-rulebase': { rulebase: [identity] } });
+    const { commands } = convertToSrxSetCommands({ ...intermediateConfig, zones });
+    expect(commands.join('\n')).toContain('rule same then source-nat off');
+    expect(commands.join('\n')).not.toContain('source-nat interface');
+  });
+
+  it('leaves out an automatic row whose hide address is unknown', () => {
+    const { intermediateConfig, warnings } = parse({ 'nat-rulebase': { rulebase: [{ ...identity, 'auto-generated': true }] } });
+    expect(intermediateConfig.nat_rules).toHaveLength(0);
+    expect(warnings.map((warning) => warning.message).join('\n')).toMatch(/NAT rule "same".*hide address.*not converted/);
+  });
+});
+
+describe('NAT with an FQDN object', () => {
+  const fqdn = { uid: 'fq', type: 'dns-domain', name: '.example.com' };
+  it.each(['original-source', 'original-destination', 'translated-destination'])('leaves the rule out for %s', (cell) => {
+    const row = { type: 'nat-rule', name: 'n', method: 'hide', 'original-source': 'net', 'translated-source': 'web', [cell]: 'fq' };
+    const { intermediateConfig, warnings } = parse({ 'nat-rulebase': { rulebase: [row] } }, [fqdn]);
+    expect(intermediateConfig.nat_rules).toHaveLength(0);
+    expect(warnings.map((warning) => warning.message).join('\n')).toMatch(/NAT rule "n".*FQDN.*not converted/);
+  });
+});
+
+describe('an exemption that cannot be expressed', () => {
+  it('is named as an exemption in the warning', () => {
+    const row = { type: 'nat-rule', name: 'keep', method: 'hide', 'original-source': 'net', 'original-service': 'https', 'translated-source': 'orig' };
+    const { warnings } = parse({ 'nat-rulebase': { rulebase: [row] } });
+    expect(warnings.map((warning) => warning.message).join('\n')).toMatch(/NAT exemption "keep".*not converted.*was exempt.*translate/);
+  });
+});
