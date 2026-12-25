@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { convertConfig, parseConfig, sanitizeConfig } from '../public/utils/engine.js';
-import { replaceAddresses, restoreSanitized } from '../public/utils/address-map.js';
+import { isLegacyTable, replaceAddresses, restoreSanitized } from '../public/utils/address-map.js';
 import { SAMPLE_CONFIGS } from '../public/components/sample-configs.jsx';
 
 const restore = (text, table) => restoreSanitized(text, table).text;
@@ -199,8 +199,99 @@ describe('address mapping', () => {
     expect(restoreSanitized(`${derived}/16`, result.replacements).unresolved).toEqual([`${derived}/16`]);
   });
 
-  it('refuses a short range across a /8 boundary rather than guess', () => {
-    expect(() => sanitizeConfig('range 10.255.255.250-11.0.0.5')).toThrow(/Cannot sanitize safely/);
+  it.each([
+    ['10.0.0.5-192.168.1.20'],
+    ['9.255.255.250-10.0.0.5'],
+    ['1.0.0.0-126.255.255.255'],
+  ])('hides the ends of %s, keeps their order and leaves a guard between them', (range) => {
+    const [from, to] = range.split('-');
+    for (const text of [`r ${range}\nset start-ip ${from}\n set end-ip ${to}`, `# from ${from} to ${to}`]) {
+      const result = roundtrip(text);
+      for (const end of [from, to]) expect(result.sanitizedText).not.toMatch(new RegExp(`(?<![\\d.])${end}(?![\\d])`));
+      expect(result.restored).toBe(text);
+      const pairs = addressPairs(result);
+      expect(toNumber(pairs[to]) - toNumber(pairs[from])).toBeGreaterThan(256);
+      // What a converter would derive across the middle: the block right after the lower end.
+      const middle = pairs[from].split('.').map(Number);
+      const guard = toNumber(`${middle[0]}.${middle[1]}.${middle[2]}.0`) + 256;
+      const address = [24, 16, 8, 0].map(shift => Math.floor(guard / 2 ** shift) % 256).join('.');
+      for (const derived of [`${address}/24`, address, pairs[from].replace(/\d+\.\d+$/, '0.0/16')]) {
+        expect(restoreSanitized(derived, result.replacements).unresolved, derived).toEqual([derived]);
+      }
+    }
+  });
+
+  it('keeps order and guards for ranges that share an end, whatever the order written', () => {
+    const [a, b, c] = ['10.0.0.5', '45.1.1.1', '192.168.1.20'];
+    const result = roundtrip(`r ${b}-${c}\nr ${a}-${b}\nsubnet 192.168.0.0/16\nnet 10.0.0.0/8`);
+    const pairs = addressPairs(result);
+    expect(toNumber(pairs[b]) - toNumber(pairs[a])).toBeGreaterThan(256);
+    expect(toNumber(pairs[c]) - toNumber(pairs[b])).toBeGreaterThan(256);
+    expect(result.unresolved).toEqual([]);
+  });
+
+  it('keeps the guard of another slot\'s table empty', () => {
+    const first = sanitizeConfig('r 10.0.0.5-45.1.1.1');
+    const second = sanitizeConfig('h 172.16.0.1', [first.replacements]);
+    const low = toNumber(addressPairs(first)['10.0.0.5']);
+    expect(toNumber(addressPairs(second)['172.16.0.1']) - low).toBeGreaterThan(256);
+  });
+
+  it.each(['backend', 'endpoint', 'extend', 'restart', 'arrange'])('does not read "%s" as a range word', (word) => {
+    const result = roundtrip(`h 10.1.0.5 ${word} 10.2.0.9`);
+    expect(result.replacements.filter(entry => entry.type === 'ip_block').map(entry => entry.placeholder.split('/')[1])).toEqual(['24', '24']);
+  });
+
+  it.each(['set end-ip', '"ipv4-address-last":', 'endip', '"endIpAddress":', 'to', '-'])('reads "%s" as a range word', (word) => {
+    const result = roundtrip(`h 10.1.0.5 ${word} 10.2.0.9`);
+    const pairs = addressPairs(result);
+    expect(toNumber(pairs['10.2.0.9']) - toNumber(pairs['10.1.0.5'])).toBe(65536 + 4);
+  });
+
+  const eights = Array.from({ length: 30 }, (_, i) => `address d${i} ${i + 1}.0.0.0/8`);
+
+  it('leaves empty /8s written when the slots run out, and gives those with contents the slots', () => {
+    const text = [...eights, 'h 30.1.2.3', 'h 29.1.2.3', 'h 99.1.2.3'].join('\n');
+    const result = roundtrip(text);
+    expect(result.restored).toBe(text);
+    expect(result.sanitizedText).not.toContain(' 30.0.0.0/8');
+    expect(result.sanitizedText).not.toContain(' 29.0.0.0/8');
+    expect(result.sanitizedText).not.toContain('99.1.2.3');
+    expect(result.sanitizedText).toContain(' 28.0.0.0/8');
+  });
+
+  it('names the block when those with contents do not fit', () => {
+    const text = [...eights, ...Array.from({ length: 12 }, (_, i) => `h ${i + 1}.1.2.3`)].join('\n');
+    expect(() => sanitizeConfig(text)).toThrow(/no free placeholder range for 1[12]\.0\.0\.0\/8/);
+  });
+
+  it('allocates around 30,000 taken intervals quickly', () => {
+    const text = Array.from({ length: 30000 }, (_, i) => `h 241.${(i >> 8) % 256}.${i % 256}.1 10.9.${i % 256}.1 45.${(i >> 8) % 256}.${i % 256}.1`).join('\n');
+    const started = Date.now();
+    sanitizeConfig(text);
+    expect(Date.now() - started).toBeLessThan(10000);
+  }, 60000);
+
+  it('hides an already hidden text again without losing the originals', () => {
+    const original = 'set interfaces ge-0/0/0 unit 0 family inet address 10.1.1.1/24\nset security zones security-zone dmz-web';
+    const first = sanitizeConfig(original);
+    const second = sanitizeConfig(first.sanitizedText, [], first.replacements);
+    expect(second.sanitizedText).toBe(first.sanitizedText);
+    expect(restore(second.sanitizedText, second.replacements)).toBe(original);
+    // An edit keeps the old placeholders next to newly typed addresses.
+    const edited = sanitizeConfig(`${first.sanitizedText}\nh 172.16.9.9`, [], first.replacements);
+    expect(restore(edited.sanitizedText, edited.replacements)).toBe(`${original}\nh 172.16.9.9`);
+    // A newly pasted config is left alone, even where it uses a placeholder-like name.
+    const pasted = sanitizeConfig('set security zones security-zone zone-1\nh 192.168.3.3', [], first.replacements);
+    expect(restore(pasted.sanitizedText, pasted.replacements)).toContain('h 192.168.3.3');
+    expect(pasted.replacements.map(entry => entry.original)).not.toContain('dmz-web');
+  });
+
+  it('knows a table saved by an earlier version by its missing blocks', () => {
+    expect(isLegacyTable([{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }])).toBe(true);
+    expect(isLegacyTable(replaceAddresses('h 192.168.7.7').replacements)).toBe(false);
+    expect(isLegacyTable([{ type: 'zone', placeholder: 'zone-1', original: 'dmz', restore: true }])).toBe(false);
+    expect(isLegacyTable(null)).toBe(false);
   });
 
   it('reports a prefix wider than the block its address belongs to', () => {
@@ -492,7 +583,8 @@ describe('random configs: restored output equals the raw conversion, or says it 
       const { text, replacements } = replaceAddresses(source);
       const result = restoreSanitized(await convert(text), replacements);
       if (result.unresolved.length === 0) {
-        expect(result.text, source).toBe(expected);
+        const uncounted = output => output.replace(/\d+ (source|destination) prefixes/g, 'N prefixes');
+        expect(uncounted(result.text), source).toBe(uncounted(expected));
         exact += 1;
       }
     }

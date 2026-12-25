@@ -8,7 +8,7 @@
 import { detectVendor } from '../../src/parsers/parser-utils.js';
 import { normalizeConversionOutput } from '../../src/conversion/conversion-output.js';
 import { redactConfigSecrets } from './secret-detection.js';
-import { isAddressLiteral, replaceAddresses } from './address-map.js';
+import { isAddressLiteral, replaceAddresses, unhide } from './address-map.js';
 
 function normalizeEngineOutput(output, format) {
   if (format === 'set' && Array.isArray(output?.commands)) {
@@ -181,7 +181,9 @@ const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopbac
  * @param {Array<Array<object>>} [otherTables] - Tables of other merge slots: nothing in them is reused.
  * @returns {{ sanitizedText: string, replacements: Array, stats: Object }}
  */
-export function sanitizeConfig(configText, otherTables = []) {
+export function sanitizeConfig(configText, otherTables = [], previousTable = null) {
+  // Hidden text that is hidden again must keep its originals
+  configText = unhide(configText, previousTable);
   if (!configText || typeof configText !== 'string') {
     throw new Error('configText is required and must be a string');
   }
