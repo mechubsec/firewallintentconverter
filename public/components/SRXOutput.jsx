@@ -17,6 +17,7 @@ import {
   getConversionOutputPresentation,
   getSetExportCommands,
 } from '../utils/conversion-output-consumer.js';
+import { useRestoreForExport } from '../hooks/useExportTable.js';
 
 /** Download a text string as a file */
 function downloadText(text, filename, mimeType = 'text/plain') {
@@ -29,30 +30,15 @@ function downloadText(text, filename, mimeType = 'text/plain') {
   URL.revokeObjectURL(url);
 }
 
-export default function SRXOutput({ output, summary, isParsed, sanitizationTable, onReconvert }) {
+export default function SRXOutput({ output, summary, isParsed, onReconvert }) {
+  const restoreForExport = useRestoreForExport();
   const { state: uiState, dispatch: uiDispatch } = useUIContext();
   const [copied, setCopied] = useState(false);
 
   /** Get validated output text and every format-sensitive presentation property. */
   const getPresentation = useCallback(() => getConversionOutputPresentation(output), [output]);
 
-  /**
-   * Restore sanitized values that should be put back on export.
-   * Currently restores public IPs (marked with restore: true).
-   * Hashes, keys, usernames stay redacted.
-   */
-  const restoreForExport = useCallback((text) => {
-    if (!sanitizationTable || sanitizationTable.length === 0) return text;
-    let result = text;
-    for (const entry of sanitizationTable) {
-      if (entry.restore) {
-        result = result.replaceAll(entry.placeholder, entry.original);
-      }
-    }
-    return result;
-  }, [sanitizationTable]);
-
-  /** Copy output to clipboard — restores public IPs */
+  /** Copy output to clipboard — restores originals */
   const handleCopy = useCallback(async () => {
     const text = restoreForExport(getPresentation().text);
     try {
@@ -72,7 +58,7 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
     }
   }, [getPresentation, restoreForExport]);
 
-  /** Download output as file — restores public IPs */
+  /** Download output as file — restores originals */
   const handleDownload = useCallback(() => {
     const presentation = getPresentation();
     const text = restoreForExport(presentation.text);
@@ -200,7 +186,8 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
         <button
           className="btn btn-secondary btn-sm"
           onClick={() => {
-            const commands = getSetExportCommands(output);
+            // Restore first, so that the exporter's escaping applies to the originals.
+            const commands = restoreForExport(getSetExportCommands(output).join('\n')).split('\n');
             const text = exportToTerraform(commands);
             downloadText(text, 'srx-config.tf', 'text/plain');
           }}
@@ -212,7 +199,8 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
         <button
           className="btn btn-secondary btn-sm"
           onClick={() => {
-            const commands = getSetExportCommands(output);
+            // Restore first, so that the exporter's escaping applies to the originals.
+            const commands = restoreForExport(getSetExportCommands(output).join('\n')).split('\n');
             const text = exportToAnsible(commands);
             downloadText(text, 'srx-playbook.yml', 'text/yaml');
           }}

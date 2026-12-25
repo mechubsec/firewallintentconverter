@@ -55,7 +55,7 @@ const SANITIZE_TYPE_LABELS = {
 };
 
 const SHOW_FULL_TYPES = new Set([
-  'public_ip', 'private_ip', 'ipv6', 'zone', 'object', 'interface',
+  'public_ip', 'private_ip', 'ipv6', 'ip_block', 'ip_supernet', 'zone', 'object', 'interface',
   'domain', 'device_hostname', 'email', 'url', 'description',
 ]);
 
@@ -665,7 +665,7 @@ export default function ContentRouter({
             <button className={`format-btn ${outputFormat === 'xml' ? 'active' : ''}`} onClick={() => conversion.handleConvert('xml')}>XML</button>
           </div>
         )}
-        <SRXOutput output={srxOutput} summary={conversionSummary} isParsed={!!intermediateConfig} sanitizationTable={sanitizationTable} onReconvert={(overrides) => conversion.handleConvert('set', overrides)} />
+        <SRXOutput output={srxOutput} summary={conversionSummary} isParsed={!!intermediateConfig} onReconvert={(overrides) => conversion.handleConvert('set', overrides)} />
       </div>
     );
   }

@@ -58,7 +58,7 @@ There is currently no lint script or ESLint configuration in this repository. Do
 
 ## Fixtures and test data
 
-Never commit real device configs, hostnames, serial numbers, IP addresses, or credentials — synthetic or sanitized fixtures only. This tool ships an 18-category sanitizer and RFC 5737 / RFC 3849 documentation address ranges for exactly this reason; use them (or hand-written synthetic data) for any new fixture. If you find real data already committed anywhere in this repo, don't add to it — report it privately instead (see [SECURITY.md](SECURITY.md)).
+Never commit real device configs, hostnames, serial numbers, IP addresses, or credentials — synthetic or sanitized fixtures only. This tool ships an 18-category sanitizer for exactly this reason; use it, the RFC 5737 / RFC 3849 documentation ranges, or hand-written synthetic data for any new fixture. If you find real data already committed anywhere in this repo, don't add to it — report it privately instead (see [SECURITY.md](SECURITY.md)).
 
 ## Commit and PR conventions
 
