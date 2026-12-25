@@ -314,7 +314,7 @@ function buildUidMap(configJson, warnings) {
   // May be nested in access-layers or other sub-structures
   if (Array.isArray(configJson['access-layers'])) {
     for (const layer of configJson['access-layers']) {
-      if (Array.isArray(layer['objects-dictionary'])) {
+      if (Array.isArray(layer?.['objects-dictionary'])) {
         dictionaries.push(layer['objects-dictionary']);
       }
     }
@@ -607,8 +607,8 @@ function extractVersion(configJson) {
   // Check in gateways
   if (Array.isArray(configJson['gateways'])) {
     for (const gw of configJson['gateways']) {
-      if (gw['version']) return gw['version'];
-      if (gw['os-name']) return gw['os-name'];
+      if (gw?.version) return gw.version;
+      if (gw?.['os-name']) return gw['os-name'];
     }
   }
   return '';
@@ -617,7 +617,7 @@ function extractVersion(configJson) {
 function extractGatewayName(configJson) {
   if (configJson['name']) return configJson['name'];
   if (Array.isArray(configJson['gateways']) && configJson['gateways'].length > 0) {
-    return configJson['gateways'][0].name || '';
+    return configJson['gateways'][0]?.name || '';
   }
   if (configJson['gateway'] && configJson['gateway'].name) {
     return configJson['gateway'].name;
@@ -629,6 +629,22 @@ function extractGatewayName(configJson) {
 // ---------------------------------------------------------------------------
 // Address Object Parser
 // ---------------------------------------------------------------------------
+
+/** The address of a host, network or range object, or '' when the export does not give one. */
+function addressValue(obj) {
+  if (obj.type === 'host') {
+    const ip = obj['ipv4-address'] || obj['ipv6-address'] || '';
+    return !ip || ip.includes(':') ? ip : `${ip}/32`;
+  }
+  if (obj.type === 'network') {
+    const subnet = obj['subnet4'] || obj['subnet6'] || '';
+    const maskLength = obj['mask-length4'] ?? obj['mask-length6'] ?? obj['mask-length'] ?? '';
+    return subnet && maskLength !== '' ? `${subnet}/${maskLength}` : '';
+  }
+  const first = obj['ipv4-address-first'] || obj['ipv6-address-first'] || '';
+  const last = obj['ipv4-address-last'] || obj['ipv6-address-last'] || '';
+  return first && last ? `${first}-${last}` : '';
+}
 
 function parseAddressObjects(uidMap, warnings) {
   const addressObjects = [];
@@ -642,35 +658,13 @@ function parseAddressObjects(uidMap, warnings) {
     if (obj._special === 'any') continue;
     if (!name || name === 'Any' || name === 'All_Internet') continue;
 
-    if (type === 'host') {
-      const ip = obj['ipv4-address'] || obj['ipv6-address'] || '';
-      if (!ip) continue;
+    if (type === 'host' || type === 'network' || type === 'address-range') {
+      const value = addressValue(obj);
+      if (!value) continue;
       addressObjects.push({
         name,
-        type: 'host',
-        value: ip.includes(':') ? ip : `${ip}/32`,
-        description: obj.comments || '',
-        tags: obj.tags ? resolveTagNames(obj.tags, uidMap) : [],
-      });
-    } else if (type === 'network') {
-      const subnet = obj['subnet4'] || obj['subnet6'] || '';
-      const maskLen = obj['mask-length4'] ?? obj['mask-length6'] ?? obj['mask-length'] ?? '';
-      if (!subnet) continue;
-      addressObjects.push({
-        name,
-        type: 'subnet',
-        value: `${subnet}/${maskLen}`,
-        description: obj.comments || '',
-        tags: obj.tags ? resolveTagNames(obj.tags, uidMap) : [],
-      });
-    } else if (type === 'address-range') {
-      const first = obj['ipv4-address-first'] || obj['ipv6-address-first'] || '';
-      const last = obj['ipv4-address-last'] || obj['ipv6-address-last'] || '';
-      if (!first || !last) continue;
-      addressObjects.push({
-        name,
-        type: 'range',
-        value: `${first}-${last}`,
+        type: { host: 'host', network: 'subnet', 'address-range': 'range' }[type],
+        value,
         description: obj.comments || '',
         tags: obj.tags ? resolveTagNames(obj.tags, uidMap) : [],
       });
@@ -746,6 +740,8 @@ function parseAddressGroups(uidMap, warnings) {
       const firstMemberUid = obj.members[0];
       const firstMember = resolveUid(firstMemberUid, uidMap);
       if (firstMember && isServiceType(firstMember.type)) continue;
+      // An empty address set cannot be written; rules using the group are deactivated
+      if (members.length === 0) continue;
 
       addressGroups.push({
         name,
@@ -1041,6 +1037,7 @@ function warnPartialExport(source, element, warnings) {
 
 // Far above real policies; stops layers that reference each other repeatedly from exploding
 const MAX_INLINE_RULES = 20000;
+const MAX_INLINE_DEPTH = 100;
 
 /**
  * Recursively flattens a rulebase, expanding access-section containers
@@ -1101,6 +1098,9 @@ function expandInlineLayer(parent, context, layerName, sectionName, openLayers) 
     ? fromDictionary
     : context.layers.get(extractUidString(ref));
   if (!layer || openLayers.has(layer)) return [];
+  if (openLayers.size >= MAX_INLINE_DEPTH) {
+    throw new Error(`Invalid Check Point configuration: inline layers nest deeper than ${MAX_INLINE_DEPTH}`);
+  }
 
   warnPartialExport(layer, `rulebase/${layer.name || layerName}`, context.warnings);
   openLayers.add(layer);
@@ -1118,7 +1118,14 @@ function expandInlineLayer(parent, context, layerName, sectionName, openLayers) 
   const endsInCatchAll = last?.type === 'access-rule' && last.enabled !== false && !last['inline-layer']
     && ['source', 'destination', 'service'].every(cell => [last[cell] || []].flat().every(entry => isUnrestricted(entry, context.uidMap)))
     && unexpressedConditions(last, context.uidMap).length === 0;
-  if (layer['implicit-cleanup-action'] !== 'accept' && !endsInCatchAll) {
+  if (layer['implicit-cleanup-action'] === 'accept') {
+    if (!endsInCatchAll) {
+      context.warnings.push(createWarning('warning', `rule/${parent.name || 'Rule'}/inline-layer`,
+        `Rule "${parent.name || 'Rule'}": inline layer "${layer.name || layerName}" accepts unmatched traffic (implicit-cleanup-action accept). `
+          + 'No rule is emitted for it, so later rules or the default deny apply to that traffic',
+        'Add a permit for the rest of the parent match if you need it'));
+    }
+  } else if (!endsInCatchAll) {
     const { 'inline-layer': _ref, comments: _comments, track: _track, ...match } = parent;
     children.push({ ...match, name: `${parent.name || 'Rule'} cleanup`, action: 'Drop', comments: 'Implicit cleanup of the inline layer' });
   }
@@ -1155,6 +1162,7 @@ function unexpressedObjects(refs, uidMap, isService, seen) {
     }
     if (seen.has(obj)) continue;
     seen.add(obj);
+    if (!obj.name) reasons.push(`unnamed object "${extractUidString(ref)}"`);
     const isGroup = Array.isArray(obj.members) || obj.type === 'group' || obj.type === 'service-group';
     if (obj.type === 'group-with-exclusion') reasons.push(`group with exclusion "${obj.name}"`);
     else if (obj.name === 'All_Internet' || obj.name === 'Internet') reasons.push(`"${obj.name}" (depends on gateway topology)`);
@@ -1167,6 +1175,8 @@ function unexpressedObjects(refs, uidMap, isService, seen) {
     } else if (obj.type !== 'access-role' && !CONVERTED_ADDRESS_TYPES.has(obj.type)) {
       // Access roles are reported separately
       reasons.push(`object "${obj.name}" of type ${obj.type || 'unknown'}`);
+    } else if (['host', 'network', 'address-range'].includes(obj.type) && !addressValue(obj)) {
+      reasons.push(`object "${obj.name}" has no address`);
     }
   }
   return reasons;
@@ -1190,6 +1200,11 @@ function unexpressedConditions(rule, uidMap) {
   }
   const identityRefs = [rule.source || [], rule.destination || []].flat();
   if (identityRefs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
+  for (const cell of ['source', 'destination']) {
+    if (rule[`${cell}-negate`] === true && (rule[cell] || ['any']).some(ref => isUnrestricted(ref, uidMap))) {
+      reasons.push(`negated Any ${cell}`);
+    }
+  }
   const seen = new Set();
   for (const [cell, isService] of [['source', false], ['destination', false], ['service', true]]) {
     reasons.push(...unexpressedObjects(rule[cell] || [], uidMap, isService, seen));
@@ -1912,7 +1927,8 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
  */
 function deriveZones(configJson, uidMap, hasNat, warnings) {
   const zones = [];
-  const zoneMap = {}; // zoneName → { interfaces: [], description }
+  // No prototype: zone names come from the input ("constructor" is a legal one)
+  const zoneMap = Object.create(null); // zoneName → { interfaces: [], description }
 
   // Check for gateway topology data
   const gateways = configJson['gateways'] || [];

@@ -124,3 +124,46 @@ describe('service exactness', () => {
     expect(result.text).toMatch(/later allow rule could now pass/);
   });
 });
+
+describe('address cells with nothing to match', () => {
+  it.each([
+    ['a host without an IP', [{ uid: 'x', type: 'host', name: 'noip' }]],
+    ['a network without a mask', [{ uid: 'x', type: 'network', name: 'nomask', subnet4: '198.51.100.0' }]],
+    ['an empty group', [{ uid: 'x', type: 'group', name: 'empty', members: [] }]],
+  ])('deactivates a deny with %s and says so', (label, extra) => {
+    const result = one({ action: 'drp', source: ['x'] }, extra);
+    expect(result.policies[0].disabled).toBe(true);
+    expect(result.text).toMatch(/later allow rule could now pass/);
+  });
+
+  it('warns when a negated cell is Any', () => {
+    const result = one({ action: 'drp', 'source-negate': true });
+    expect(result.policies[0].disabled).toBe(true);
+    expect(result.text).toMatch(/later allow rule could now pass/);
+  });
+});
+
+describe('inline layer with an accept cleanup', () => {
+  it('warns instead of falling through silently', () => {
+    const { text } = convert({ rulebase: [parent({ name: 'p', source: ['net'], 'inline-layer': 'E' })] },
+      [layer('E', [], { 'implicit-cleanup-action': 'accept' })]);
+    expect(text).toMatch(/Rule "p".*accepts unmatched traffic/);
+  });
+});
+
+describe('crashes', () => {
+  it.each(['constructor', 'toString', '__proto__'])('takes a gateway topology named %s', (topology) => {
+    const gateways = [{ name: 'g', interfaces: [{ name: 'eth0', topology }] }];
+    expect(() => one({}, [{ uid: 'gw', type: 'simple-gateway', name: 'gw', interfaces: [{ name: 'eth0', topology }] }], { gateways })).not.toThrow();
+  });
+
+  it('ignores null access layers and gateways', () => {
+    expect(() => parse({ gateways: [null] })).not.toThrow();
+    expect(() => parse({ 'access-layers': [null] })).not.toThrow();
+  });
+
+  it('refuses a very deep chain of inline layers with its own error', () => {
+    const layers = Array.from({ length: 8000 }, (_, depth) => layer(`l${depth}`, [parent({ 'inline-layer': `l${depth + 1}` })]));
+    expect(() => parse({ rulebase: [parent({ 'inline-layer': 'l0' })] }, layers)).toThrow(/inline layers/);
+  });
+});
