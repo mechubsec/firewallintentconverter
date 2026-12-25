@@ -925,31 +925,47 @@ function parseRulebase(configJson, uidMap, warnings) {
 
   // Format 1: top-level "rulebase" array
   if (Array.isArray(configJson['rulebase'])) {
-    rulebases.push({ rules: configJson['rulebase'], layerName: 'default' });
-    layerCount++;
+    rulebases.push({ source: configJson, layerName: 'default' });
   }
 
-  // Format 2: nested in "access-layers"
-  if (Array.isArray(configJson['access-layers'])) {
-    for (const layer of configJson['access-layers']) {
-      if (Array.isArray(layer['rulebase'])) {
-        const layerName = layer.name || layer.uid || `layer-${layerCount + 1}`;
-        rulebases.push({ rules: layer['rulebase'], layerName });
-        layerCount++;
-      }
+  // Format 2: nested in "access-layers". A layer that a rule names as its inline layer is
+  // evaluated only under that rule, not as an ordered layer of its own.
+  const accessLayers = (Array.isArray(configJson['access-layers']) ? configJson['access-layers'] : [])
+    .filter(layer => Array.isArray(layer?.rulebase));
+  const inlineRefs = new Set();
+  const collectInlineRefs = (rules) => {
+    for (const item of rules) {
+      if (item?.['inline-layer']) inlineRefs.add(extractUidString(item['inline-layer']));
+      if (Array.isArray(item?.rulebase)) collectInlineRefs(item.rulebase);
     }
+  };
+  for (const { rulebase } of [configJson, ...accessLayers]) {
+    if (Array.isArray(rulebase)) collectInlineRefs(rulebase);
   }
+  const isInline = layer => inlineRefs.has(layer.uid) || inlineRefs.has(layer.name);
+  // If every layer is referenced there is no entry point; keep them all rather than drop rules
+  const ordered = accessLayers.filter(layer => !isInline(layer));
+  for (const layer of ordered.length > 0 || rulebases.length > 0 ? ordered : accessLayers) {
+    rulebases.push({ source: layer, layerName: layer.name || layer.uid || `layer-${rulebases.length + 1}` });
+  }
+  layerCount = rulebases.length;
 
-  // Format: top-level may be the rulebase response directly
-  if (rulebases.length === 0 && configJson['total'] !== undefined && Array.isArray(configJson['rulebase'])) {
-    rulebases.push({ rules: configJson['rulebase'], layerName: 'default' });
-    layerCount = 1;
-  }
+  const context = {
+    uidMap,
+    warnings,
+    layers: new Map(accessLayers.flatMap(layer => [[layer.uid, layer], [layer.name, layer]])),
+    expanded: 0,
+  };
 
   // Process each rulebase
-  for (const { rules, layerName } of rulebases) {
-    const flatRules = flattenRulebase(rules, uidMap, layerName, '', warnings);
+  for (const { source, layerName } of rulebases) {
+    warnPartialExport(source, `rulebase/${layerName}`, warnings);
+    const flatRules = flattenRulebase(source.rulebase, context, layerName, '', new Set());
+    const allowLimits = [];
+    if (rulebases.length > 1) allowLimits.push('the other ordered layers must also accept the traffic');
+    if (Number(source.from) > 1) allowLimits.push('earlier rules are missing from this partial export');
     for (const rule of flatRules) {
+      rule._allowLimits = [...(rule._allowLimits || []), ...allowLimits];
       const policy = buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings);
       if (policy) {
         policies.push(policy);
@@ -967,13 +983,25 @@ function parseRulebase(configJson, uidMap, warnings) {
   return { policies, layerCount: layerCount || 1 };
 }
 
+/** Warns when a paged reply does not carry the whole rulebase. */
+function warnPartialExport(source, element, warnings) {
+  const { from, to, total } = source;
+  if (!(Number(from) > 1 || Number(to) < Number(total))) return;
+  warnings.push(createWarning('warning', element,
+    `Partial export: rules ${from} to ${to} of ${total} — the rest are not converted`,
+    'Export every page (limit/offset) and convert the complete rulebase'));
+}
+
+// Far above real policies; stops layers that reference each other repeatedly from exploding
+const MAX_INLINE_RULES = 20000;
+
 /**
  * Recursively flattens a rulebase, expanding access-section containers
- * and inline-layer references.
+ * and inline-layer references. `openLayers` holds the layers being expanded, to stop cycles.
  *
  * @returns {Object[]} - Flat array of access-rule objects
  */
-function flattenRulebase(rules, uidMap, layerName, sectionName, warnings) {
+function flattenRulebase(rules, context, layerName, sectionName, openLayers) {
   const flat = [];
 
   for (const item of rules) {
@@ -984,38 +1012,69 @@ function flattenRulebase(rules, uidMap, layerName, sectionName, warnings) {
       // Section container — recurse into nested rulebase
       const nestedName = item.name || sectionName;
       if (Array.isArray(item.rulebase)) {
-        const nested = flattenRulebase(item.rulebase, uidMap, layerName, nestedName, warnings);
+        const nested = flattenRulebase(item.rulebase, context, layerName, nestedName, openLayers);
         flat.push(...nested);
       }
     } else if (type === 'access-rule') {
-      // Attach section name for metadata
-      item._sectionName = sectionName;
-      item._layerName = layerName;
-      flat.push(item);
+      // Attach section name for metadata (a copy: a shared layer is expanded once per parent)
+      const rule = { ...item, _sectionName: sectionName, _layerName: layerName };
+      flat.push(rule);
 
       // Check for inline-layer and recurse if found
-      if (item['inline-layer']) {
-        const inlineLayerRef = item['inline-layer'];
-        const inlineObj = resolveUid(inlineLayerRef, uidMap);
-        if (inlineObj && Array.isArray(inlineObj.rulebase)) {
-          const inlineFlat = flattenRulebase(inlineObj.rulebase, uidMap, inlineObj.name || layerName, sectionName, warnings);
-          for (const child of inlineFlat) child._inlineParents = [...(child._inlineParents || []), item];
-          flat.push(...inlineFlat);
-          item._inlineExpanded = true;
-        }
+      if (rule['inline-layer']) {
+        flat.push(...expandInlineLayer(rule, context, layerName, sectionName, openLayers));
       }
     } else if (type === 'place-holder') {
       // Skip placeholder rules
     } else {
       // Unknown type — might be a section or rule variant
       if (Array.isArray(item.rulebase)) {
-        const nested = flattenRulebase(item.rulebase, uidMap, layerName, item.name || sectionName, warnings);
+        const nested = flattenRulebase(item.rulebase, context, layerName, item.name || sectionName, openLayers);
         flat.push(...nested);
       }
     }
   }
 
   return flat;
+}
+
+/**
+ * Returns the rules of a parent rule's inline layer, followed by the layer's implicit cleanup
+ * (drop), which would otherwise be lost and let later rules accept that traffic. Marks the
+ * parent as expanded. Returns [] when the layer is unknown or already being expanded.
+ */
+function expandInlineLayer(parent, context, layerName, sectionName, openLayers) {
+  const ref = parent['inline-layer'];
+  const fromDictionary = resolveUid(ref, context.uidMap);
+  const layer = Array.isArray(fromDictionary?.rulebase)
+    ? fromDictionary
+    : context.layers.get(extractUidString(ref));
+  if (!layer || openLayers.has(layer)) return [];
+
+  warnPartialExport(layer, `rulebase/${layer.name || layerName}`, context.warnings);
+  openLayers.add(layer);
+  const children = flattenRulebase(layer.rulebase, context, layer.name || layerName, sectionName, openLayers);
+  openLayers.delete(layer);
+  context.expanded += children.length;
+  if (context.expanded > MAX_INLINE_RULES) {
+    throw new Error(`Invalid Check Point configuration: inline layers expand past ${MAX_INLINE_RULES} rules`);
+  }
+  if (Number(layer.from) > 1) {
+    for (const child of children) child._allowLimits = ['earlier rules are missing from this partial export'];
+  }
+
+  const last = layer.rulebase.flatMap(entry => entry?.rulebase || [entry]).at(-1);
+  const endsInCatchAll = last?.type === 'access-rule' && last.enabled !== false && !last['inline-layer']
+    && ['source', 'destination', 'service'].every(cell => (last[cell] || []).every(entry => isUnrestricted(entry, context.uidMap)))
+    && unexpressedConditions(last, context.uidMap).length === 0;
+  if (layer['implicit-cleanup-action'] !== 'accept' && !endsInCatchAll) {
+    const { 'inline-layer': _ref, comments: _comments, track: _track, ...match } = parent;
+    children.push({ ...match, name: `${parent.name || 'Rule'} cleanup`, action: 'Drop', comments: 'Implicit cleanup of the inline layer' });
+  }
+
+  for (const child of children) child._inlineParents = [...(child._inlineParents || []), parent];
+  parent._inlineExpanded = true;
+  return children;
 }
 
 const CONVERTED_ADDRESS_TYPES = new Set(['host', 'network', 'address-range', 'dns-domain', 'group']);
@@ -1137,8 +1196,8 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
   const serviceNames = resolveServiceArray(rule.service, uidMap, warnings);
 
   // Resolve action; an unknown action fails closed. A parent of an inline layer is not
-  // emitted: its match is ANDed into the children, and traffic matching no child hits
-  // the layer's implicit cleanup (drop).
+  // emitted: its match is ANDed into the children, and expandInlineLayer adds the
+  // layer's implicit cleanup.
   if (rule._inlineExpanded) return null;
   let action = resolveAction(rule.action, uidMap);
   if (!action) {
@@ -1151,6 +1210,7 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
 
   const unexpressed = [rule, ...(rule._inlineParents || [])].flatMap(each => unexpressedConditions(each, uidMap));
   if (parentMatch.failed) unexpressed.push('inline layer parent match that cannot be combined with the rule match');
+  if (action === 'allow') unexpressed.push(...(rule._allowLimits || []));
   // An "Inner Layer" parent that was not expanded would otherwise permit its whole match
   if (rule['inline-layer'] || resolveUid(rule.action, uidMap)?.name === 'Inner Layer') {
     unexpressed.push('inline layer that is missing from the export or refers to itself');

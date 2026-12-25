@@ -26,7 +26,7 @@ describe('Check Point inline layers', () => {
     const policies = parse([
       rule({ uid: 'p', name: 'parent', source: ['netA'], action: 'inn', 'inline-layer': 'lay' }),
     ], [layer([rule({ uid: 'c', name: 'child', destination: ['hC'], action: 'acc' })])]);
-    expect(policies.map(p => p.name)).toEqual(['child']);
+    expect(policies.map(p => p.name)).toEqual(['child', 'parent cleanup']);
     expect(policies[0].src_addresses).toEqual(['netA']);
     expect(policies[0].dst_addresses).toEqual(['hostC']);
     expect(policies[0].disabled).toBe(false);

@@ -90,3 +90,67 @@ describe('Check Point rule cells that narrow a match', () => {
     expectDeactivated(one({ action: 'inn', 'inline-layer': 'nolayer' }));
   });
 });
+
+describe('Check Point layers', () => {
+  const layer = (rules, extra = {}) => ({ uid: 'lay', type: 'access-layer', name: 'sub', rulebase: rules, ...extra });
+  const parent = rule({ name: 'p', source: ['net'], destination: ['any'], action: 'inn', 'inline-layer': 'lay' });
+  const later = rule({ name: 'later', destination: ['any'] });
+  const child = rule({ name: 'child' });
+  const names = (result) => result.intermediateConfig.security_policies.map((policy) => policy.name);
+
+  it('keeps the inline layer implicit cleanup ahead of later rules', () => {
+    const result = parse({ rulebase: [parent, later] }, [layer([child])]);
+    expect(names(result)).toEqual(['child', 'p cleanup', 'later']);
+    const cleanup = byName(result, 'p cleanup');
+    expect(cleanup).toMatchObject({ action: 'deny', disabled: false, src_addresses: ['inside'], dst_addresses: ['any'] });
+  });
+
+  it('adds no cleanup after an explicit catch-all or an accept cleanup action', () => {
+    const catchAll = rule({ name: 'stop', destination: ['any'], action: 'drp' });
+    expect(names(parse({ rulebase: [parent] }, [layer([child, catchAll])]))).toEqual(['child', 'stop']);
+    expect(names(parse({ rulebase: [parent] }, [layer([child], { 'implicit-cleanup-action': 'accept' })]))).toEqual(['child']);
+  });
+
+  it('applies parent conditions to the children', () => {
+    const result = parse({ rulebase: [{ ...parent, time: ['t'] }] }, [layer([child]), { uid: 't', type: 'time', name: 'nights' }]);
+    expectDeactivated(result, 'child');
+  });
+
+  it('restricts an inline layer listed under access-layers to its parent', () => {
+    const result = parse({ 'access-layers': [{ uid: 'main', name: 'Network', rulebase: [parent] }, layer([rule({ name: 'child', destination: ['any'] })])] });
+    expect(names(result)).toEqual(['child']);
+    expect(byName(result, 'child').src_addresses).toEqual(['inside']);
+  });
+
+  it('survives a layer that references itself and deactivates the looping rule', () => {
+    const result = parse({ rulebase: [parent] }, [layer([rule({ name: 'loop', action: 'inn', 'inline-layer': 'lay' })])]);
+    expect(byName(result, 'loop').disabled).toBe(true);
+  });
+
+  it('refuses inline layers that expand without bound', () => {
+    const layers = Array.from({ length: 20 }, (_, depth) => ({
+      uid: `l${depth}`, type: 'access-layer', name: `l${depth}`,
+      rulebase: [0, 1, 2].map(() => rule({ action: 'inn', 'inline-layer': `l${depth + 1}` })),
+    }));
+    expect(() => parse({ rulebase: [rule({ action: 'inn', 'inline-layer': 'l0' })] }, layers)).toThrow(/inline layers/);
+  });
+
+  it('deactivates allows when several ordered layers must all accept', () => {
+    const result = parse({ 'access-layers': [
+      { uid: 'a', name: 'Network', rulebase: [rule({ name: 'allow-web' })] },
+      { uid: 'b', name: 'App', rulebase: [rule({ name: 'block', action: 'drp' })] },
+    ] });
+    expectDeactivated(result, 'allow-web');
+    expect(byName(result, 'block').disabled).toBe(false);
+  });
+
+  it('deactivates allows when a partial export misses earlier rules', () => {
+    expectDeactivated(one({}, [], { from: 5, to: 5, total: 9 }));
+  });
+
+  it('warns when a partial export misses later rules', () => {
+    const result = one({}, [], { from: 1, to: 1, total: 9 });
+    expect(byName(result, 'r').disabled).toBe(false);
+    expect(messages(result.warnings)).toMatch(/partial export/i);
+  });
+});
