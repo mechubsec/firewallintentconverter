@@ -611,9 +611,9 @@ export function mapAppToJunos(appName, sourceVendor = '') {
   }
 
   // Rule 3: built-in APP_MAP (synchronous, always available)
-  if (APP_MAP[appName]) return APP_MAP[appName];
+  if (Object.hasOwn(APP_MAP, appName)) return APP_MAP[appName];
   const normalized = appName.toLowerCase().trim();
-  return APP_MAP[normalized] || null;
+  return Object.hasOwn(APP_MAP, normalized) ? APP_MAP[normalized] : null;
 }
 
 const bundledServiceCatalogs = new Map();
