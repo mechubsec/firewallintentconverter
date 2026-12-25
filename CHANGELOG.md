@@ -197,8 +197,9 @@ OPNsense import has not been checked against a real firewall either.
 - **Some custom services change, so a converted policy can allow other traffic than
   the source.** There is no warning, and earlier versions do the same. Check every rule
   that limits the source port, and every custom service named like a standard one:
-  - PAN-OS, FortiGate and ASA: a service with a source port becomes a predefined
-    application, such as `junos-https` for TCP 443, and then allows any source port
+  - PAN-OS, FortiGate, ASA and Huawei: a service with a source port becomes a
+    predefined application, such as `junos-https` for TCP 443, and then allows any
+    source port
   - SRX: a custom application loses its `source-port`
   - Azure: the source port ends up in the destination ports. Source port 5000 to
     port 8080 becomes ports 5000-8080
@@ -214,8 +215,7 @@ OPNsense import has not been checked against a real firewall either.
   - PAN-OS, FortiGate and ASA configs with a VPN whose IKE gateway names an
     interface instead of an address
   - SRX and Huawei configs with a schedule that gives seconds (`08:00:00`)
-  - SRX configs with logical systems that use the same zone name, if you keep them
-    as a single config instead of splitting them
+  - SRX configs with logical systems that use the same zone name
   - AWS, Azure and GCP configs with a custom port, for XML output
 
 ## [1.4.1] - 2026-11-12
