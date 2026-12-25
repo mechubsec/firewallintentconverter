@@ -26,22 +26,11 @@ import {
   getConversionOutputPresentation,
 } from '../utils/conversion-output-consumer.js';
 import { hasConversionOutput } from '../../src/conversion/conversion-output.js';
+import { restoreSanitized } from '../utils/address-map.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/** Restore sanitized placeholders with original values for export. */
-function restoreForExport(text, sanitizationTable) {
-  if (!sanitizationTable || sanitizationTable.length === 0) return text;
-  let result = text;
-  for (const entry of sanitizationTable) {
-    if (entry.restore) {
-      result = result.replaceAll(entry.placeholder, entry.original);
-    }
-  }
-  return result;
-}
 
 /** Format timestamp for log entries. */
 function timestamp() {
@@ -102,7 +91,7 @@ export default function usePush() {
   // -----------------------------------------------------------------------
   const getConfigText = useCallback(() => {
     const text = getConversionOutputPresentation(srxOutput).text;
-    return restoreForExport(text, sanitizationTable);
+    return restoreSanitized(text, sanitizationTable);
   }, [srxOutput, sanitizationTable]);
 
   const hasSrxOutput = hasConversionOutput(srxOutput);
@@ -236,7 +225,7 @@ export default function usePush() {
     try {
       const payload = buildDeviceLoadPayload(
         srxOutput,
-        text => restoreForExport(text, sanitizationTable),
+        text => restoreSanitized(text, sanitizationTable),
       );
       if (!payload.config) {
         appendLog('error', 'No SRX output to push.');

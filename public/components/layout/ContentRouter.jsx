@@ -55,7 +55,7 @@ const SANITIZE_TYPE_LABELS = {
 };
 
 const SHOW_FULL_TYPES = new Set([
-  'public_ip', 'private_ip', 'ipv6', 'zone', 'object', 'interface',
+  'public_ip', 'private_ip', 'ipv6', 'ip_block', 'zone', 'object', 'interface',
   'domain', 'device_hostname', 'email', 'url', 'description',
 ]);
 

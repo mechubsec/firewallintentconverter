@@ -36,25 +36,9 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
   /** Get validated output text and every format-sensitive presentation property. */
   const getPresentation = useCallback(() => getConversionOutputPresentation(output), [output]);
 
-  /**
-   * Restore sanitized values that should be put back on export.
-   * Currently restores public IPs (marked with restore: true).
-   * Hashes, keys, usernames stay redacted.
-   */
-  const restoreForExport = useCallback((text) => {
-    if (!sanitizationTable || sanitizationTable.length === 0) return text;
-    let result = text;
-    for (const entry of sanitizationTable) {
-      if (entry.restore) {
-        result = result.replaceAll(entry.placeholder, entry.original);
-      }
-    }
-    return result;
-  }, [sanitizationTable]);
-
-  /** Copy output to clipboard — restores public IPs */
+  /** Copy output to clipboard — restores originals */
   const handleCopy = useCallback(async () => {
-    const text = restoreForExport(getPresentation().text);
+    const text = restoreSanitized(getPresentation().text, sanitizationTable);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -70,12 +54,12 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  }, [getPresentation, restoreForExport]);
+  }, [getPresentation, sanitizationTable]);
 
-  /** Download output as file — restores public IPs */
+  /** Download output as file — restores originals */
   const handleDownload = useCallback(() => {
     const presentation = getPresentation();
-    const text = restoreForExport(presentation.text);
+    const text = restoreSanitized(presentation.text, sanitizationTable);
     const now = new Date();
     const ts = now.toISOString().slice(0, 10) + '_' + now.toTimeString().slice(0, 8).replace(/:/g, '');
     const filename = `srx-config-${ts}.${presentation.extension}`;
@@ -87,7 +71,7 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-  }, [getPresentation, restoreForExport]);
+  }, [getPresentation, sanitizationTable]);
 
   // --- Not yet parsed ---
   if (!isParsed) {
