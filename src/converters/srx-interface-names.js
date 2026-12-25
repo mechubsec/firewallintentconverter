@@ -1,5 +1,7 @@
 /** Shared vendor-name -> SRX interface derivation, used by the set converter and the LAG member resolver. */
 
+import { createWarning } from '../parsers/parser-utils.js';
+
 /**
  * User mappings plus the default SRX ports a parser supplied for its source names
  * (`metadata.default_interface_mappings`). The user's mappings win, and a default
@@ -31,6 +33,59 @@ export function withDefaultInterfaceMappings(config, userMappings = {}) {
     taken.add(effective[source]);
   }
   return effective;
+}
+
+/**
+ * Moves an interface to a free SRX port when mapInterfaceName guesses a port that
+ * another interface has (FortiGate `wan1` and `lan`). On a shared port one zone
+ * loses its interface, or gets the address of the other one.
+ *
+ * @param {Object} config - intermediate config
+ * @param {Object} interfaceMappings - mappings already set, which stay as they are
+ * @returns {{ interfaceMappings: Object, warnings: Object[] }} mappings with the moved interfaces added
+ */
+export function separateInterfacePorts(config, interfaceMappings) {
+  const names = [...(config.interfaces || []).map(iface => iface.name), ...(config.zones || []).flatMap(zone => zone.interfaces || [])];
+  const devices = [...new Set(names.filter(name => name && typeof name === 'string').map(name => name.split('.')[0]))];
+  const portOf = device => mapInterfaceName(device, interfaceMappings).split('.')[0];
+  const isMapped = device => Object.hasOwn(interfaceMappings, device);
+  // A mapping of one unit (`lan.100`) gives the whole port to that device.
+  const owners = new Map();
+  for (const [source, target] of Object.entries(interfaceMappings)) {
+    const port = String(target).split('.')[0];
+    owners.set(port, (owners.get(port) || []).concat(source.split('.')[0]));
+  }
+  const taken = new Set([...devices.map(portOf), ...owners.keys()]);
+  const result = { ...interfaceMappings };
+  const warnings = [];
+
+  for (const device of devices.filter(name => !isMapped(name))) {
+    const port = portOf(device);
+    if (!/^(ge|xe)-\d+\/\d+\/\d+$/.test(port)) continue;
+    const portOwners = owners.get(port);
+    if (!portOwners) owners.set(port, [device]);
+    if (!portOwners || portOwners.some(owner => owner.toLowerCase() === device.toLowerCase())) continue;
+
+    let number = 0;
+    while (taken.has(`ge-0/0/${number}`)) number += 1;
+    result[device] = `ge-0/0/${number}`;
+    taken.add(result[device]);
+    warnings.push(createWarning('warning', `interfaces/${device}`,
+      `Interface "${device}" maps to ${result[device]}, because "${portOwners[0]}" already uses ${port}`,
+      'Check the SRX ports in the interface mapper'));
+  }
+  return { interfaceMappings: result, warnings };
+}
+
+/**
+ * The SRX port without a unit, for statements that take a physical interface.
+ *
+ * @param {string} name - Source interface name
+ * @param {Object} [interfaceMappings] - Source -> SRX interface names
+ * @returns {string}
+ */
+export function mapPhysicalInterface(name, interfaceMappings = {}) {
+  return mapInterfaceName(name, interfaceMappings).split('.')[0];
 }
 
 /**

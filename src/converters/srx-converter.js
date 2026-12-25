@@ -38,12 +38,13 @@ import { validateJunosInput } from '../security/junos-input-validation.js';
 import { versionStamp } from '../version.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
 import { planNat } from './nat-plan.js';
+import { separateLogicalSystemZones, separateSlotZones } from './logical-system-zones.js';
 import {
   planJunosIdentifiers,
   planMergedJunosIdentifiers,
 } from '../security/junos-identifiers.js';
 import { canonicalizeJunosSecurityFeatures } from '../security/junos-identifier-catalog.js';
-import { mapInterfaceName, withDefaultInterfaceMappings } from './srx-interface-names.js';
+import { mapInterfaceName, mapPhysicalInterface, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateSetOutput } from '../security/junos-output-validation.js';
 import { findPolicyReferenceIssues, findNegationIssues, findUnresolvedServiceGroups } from '../security/policy-reference-integrity.js';
@@ -78,6 +79,8 @@ const ROOT_SYSTEM_SERVICE_LINE = /^set system services (ssh( port \d+)?$|web-man
 export function convertToSrxSetCommands(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
+  const separated = separateLogicalSystemZones(config);
+  config = separated.config;
   interfaceMappings = withDefaultInterfaceMappings(config, interfaceMappings);
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
@@ -96,8 +99,9 @@ export function convertToSrxSetCommands(config, interfaceMappings = {}, targetCo
   const commands = [];
   commands.push(setComment(versionStamp(options.llmModel), 'version'));
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
-  interfaceMappings = lagResolution.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings];
+  const ports = separateInterfacePorts(config, lagResolution.interfaceMappings);
+  interfaceMappings = ports.interfaceMappings;
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings, ...ports.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
     zones_converted: 0,
@@ -3002,7 +3006,8 @@ function convertEvpnConfig(evpnConfig, commands, warnings, summary, interfaceMap
     }
 
     // Route targets (explicit import/export)
-    for (const rt of evpn.route_targets || []) {
+    // vrf-target already covers its own value; vrf-import/export take policy names, not targets.
+    for (const rt of (evpn.route_targets || []).filter(item => item.target !== evpn.vrf_target)) {
       if (rt.direction === 'import' || rt.direction === 'both') {
         commands.push(`${prefix}vrf-import ${rt.target}`);
       }
@@ -3029,6 +3034,80 @@ function convertEvpnConfig(evpnConfig, commands, warnings, summary, interfaceMap
   }
 
   commands.push('');
+}
+
+/**
+ * The st0 unit a route-based VPN binds to.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel with a tunnel_interface
+ * @param {Object} interfaceMappings - Source → SRX interface names
+ * @returns {string}
+ */
+export function tunnelBindInterface(vpn, interfaceMappings) {
+  const mapped = mapInterfaceName(vpn.tunnel_interface, interfaceMappings);
+  return mapped.startsWith('st0') ? mapped : 'st0.0';
+}
+
+/**
+ * Whether a VPN's IKE policy takes a pre-shared key, which is also the default.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel
+ * @returns {boolean}
+ */
+export function usesPreSharedKey(vpn) {
+  return (vpn.ike_proposal?.auth_method || 'pre-shared-keys') === 'pre-shared-keys';
+}
+
+/**
+ * Source keys and certificates are never kept, so the user has to add them to each converted VPN.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel
+ * @param {string} vpnName - Junos VPN name
+ * @returns {Object} Warning
+ */
+export function ikeCredentialWarning(vpn, vpnName) {
+  if (!usesPreSharedKey(vpn)) {
+    return createWarning('warning', `vpn/${vpnName}`,
+      `VPN "${vpnName}" authenticates with certificates, which are not converted`,
+      'Load the certificate on the SRX and add it to the IKE policy');
+  }
+  return createWarning('warning', `vpn/${vpnName}`,
+    `VPN "${vpnName}" has the placeholder pre-shared key CHANGE-ME`,
+    'Set your own key on both ends before you commit: anyone can guess the placeholder');
+}
+
+/**
+ * Finds the SRX external-interface for a VPN's IKE gateway, and warns when
+ * there is none (the VPN must then be left out) or when it had to be assumed.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel
+ * @param {Object} interfaceMappings - Source → SRX interface names
+ * @param {string} vpnName - Junos VPN name, for the warnings
+ * @param {Object[]} warnings - Appended to
+ * @returns {string|null} Unit-qualified interface name, or null to skip the VPN
+ */
+export function resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings) {
+  const withUnit = name => (name.includes('.') ? name : `${name}.0`);
+  const { external_interface: externalInterface, local_address: localAddress } = vpn.ike_gateway || {};
+  if (externalInterface) {
+    const mapped = mapInterfaceName(externalInterface, interfaceMappings);
+    if (/^(ge|xe|et|ae|lo|irb|st|reth)-?\d/.test(mapped)) return withUnit(mapped);
+  }
+  if (localAddress) {
+    const mapped = mapInterfaceName(localAddress, interfaceMappings);
+    if (/^(ge|xe|et|ae|lo|irb|reth)-?\d/.test(mapped)) return withUnit(mapped);
+    // An IP does not tell us the interface.
+    if (/^\d+\.\d+\.\d+\.\d+/.test(localAddress)) {
+      warnings.push(createWarning('warning', `vpn/${vpnName}`,
+        `IKE gateway local-address "${localAddress}" is an IP — using ge-0/0/0.0 as external-interface`,
+        'Verify the correct external interface for this VPN tunnel'));
+      return 'ge-0/0/0.0';
+    }
+  }
+  warnings.push(createWarning('warning', `vpn/${vpnName}`,
+    `VPN "${vpn.name}" skipped — external interface could not be determined from source config`,
+    'Manually configure IKE gateway external-interface'));
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -3201,7 +3280,7 @@ function convertChassisClusterConfig(haConfig, commands, warnings, summary, inte
     const name = (iface.name || '').toLowerCase();
     if (name === 'fab0' || name === 'fab1' || name.includes('fabric')) {
       if (iface.interface) {
-        const memberInterface = mapInterfaceName(iface.interface, interfaceMappings);
+        const memberInterface = mapPhysicalInterface(iface.interface, interfaceMappings);
         commands.push(`set interfaces ${name.startsWith('fab') ? name : 'fab0'} fabric-options member-interfaces ${memberInterface}`);
       }
     } else if (name.includes('ha1') || name.includes('heartbeat') || name.includes('failover') || name.includes('control')) {
@@ -3363,9 +3442,7 @@ function convertMnhaConfig(haConfig, commands, warnings, summary, interfaceMappi
     for (const lg of (haConfig.monitoring.link_groups || [])) {
       if (lg.enabled && lg.interfaces && lg.interfaces.length > 0) {
         for (const iface of lg.interfaces) {
-          const monitorIfl = mapInterfaceName(iface, interfaceMappings);
-          // Extract IFD (physical interface) for monitoring — strip .unit
-          const monitorIfd = monitorIfl.split('.')[0];
+          const monitorIfd = mapPhysicalInterface(iface, interfaceMappings);
           if (!monitoredInterfaces.has(monitorIfd)) {
             monitoredInterfaces.add(monitorIfd);
             // Sanitize interface name for monitor-object name (replace slashes with dashes)
@@ -3516,7 +3593,7 @@ function convertScreenConfig(screens, commands, warnings, summary, identifiers, 
  * @param {'ike'|'ipsec'} context - Whether this is for an IKE or IPsec proposal
  * @returns {string} Valid Junos authentication-algorithm value
  */
-function mapAuthAlgorithm(algo, context = 'ipsec') {
+export function mapAuthAlgorithm(algo, context = 'ipsec') {
   const ikeMap = {
     'sha256': 'sha-256',
     'sha-256': 'sha-256',
@@ -3563,8 +3640,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
   // vSRX commit check fails if bind-interface references an unconfigured st0 unit.
   for (const vpn of tunnels) {
     if (vpn.tunnel_interface) {
-      const mappedTunnel = mapInterfaceName(vpn.tunnel_interface, interfaceMappings);
-      const bindIf = mappedTunnel.startsWith('st0') ? mappedTunnel : 'st0.0';
+      const bindIf = tunnelBindInterface(vpn, interfaceMappings);
       if (!emittedTunnelInterfaces.has(bindIf)) {
         emittedTunnelInterfaces.add(bindIf);
         const [stBase, stUnit = '0'] = bindIf.split('.');
@@ -3580,40 +3656,8 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       ? identifiers.nameForDefinition(`${ownerPath}.name`)
       : identifiers.nameForGenerated(ownerPath, 'ipsec-vpn');
 
-    // Bug 7 fix: Determine the external interface for IKE gateway.
-    // If the source vendor interface can't be mapped to a valid SRX interface,
-    // skip the entire VPN config with a warning instead of emitting invalid config.
-    let resolvedExtIf = null;
-    if (vpn.ike_gateway?.external_interface) {
-      const candidateIf = mapInterfaceName(
-        vpn.ike_gateway.external_interface,
-        interfaceMappings,
-      );
-      // Check if it's already a valid SRX interface name (e.g., ge-0/0/0.0)
-      if (/^(ge|xe|et|ae|lo|irb|st|reth)-?\d/.test(candidateIf)) {
-        resolvedExtIf = candidateIf.includes('.') ? candidateIf : `${candidateIf}.0`;
-      }
-    }
-    if (!resolvedExtIf && vpn.ike_gateway?.local_address) {
-      // local_address might be an IP, not an interface — use fallback
-      const la = vpn.ike_gateway.local_address;
-      const mappedLocal = mapInterfaceName(la, interfaceMappings);
-      if (/^(ge|xe|et|ae|lo|irb|reth)-?\d/.test(mappedLocal)) {
-        resolvedExtIf = mappedLocal.includes('.') ? mappedLocal : `${mappedLocal}.0`;
-      }
-      // If local_address is an IP address, we can't derive the interface — use ge-0/0/0.0 as default
-      if (!resolvedExtIf && /^\d+\.\d+\.\d+\.\d+/.test(la)) {
-        resolvedExtIf = 'ge-0/0/0.0';
-        warnings.push(createWarning('warning', `vpn/${vpnName}`,
-          `IKE gateway local-address "${la}" is an IP — using ge-0/0/0.0 as external-interface`,
-          'Verify the correct external interface for this VPN tunnel'));
-      }
-    }
-    if (!resolvedExtIf) {
-      // No valid external interface found — skip VPN with warning
-      warnings.push(createWarning('warning', `vpn/${vpnName}`,
-        `VPN "${vpn.name}" skipped — external interface could not be determined from source config`,
-        'Manually configure IKE gateway external-interface'));
+    const external = resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings);
+    if (!external) {
       commands.push(`# WARNING: VPN "${vpn.name}" skipped — IKE gateway external-interface not resolvable`);
       continue;
     }
@@ -3640,7 +3684,8 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       emittedPolicies.add(polName);
       const propRef = identifiers.nameForReference(`${ownerPath}.ike_proposal.name`);
       commands.push(`set security ike policy ${polName} proposals ${propRef}`);
-      commands.push(`set security ike policy ${polName} pre-shared-key ascii-text "CHANGE-ME"`);
+      if (usesPreSharedKey(vpn)) commands.push(`set security ike policy ${polName} pre-shared-key ascii-text "CHANGE-ME"`);
+      warnings.push(ikeCredentialWarning(vpn, vpnName));
     }
 
     // IKE Gateway
@@ -3654,8 +3699,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       }
       const policyRef = identifiers.nameForReference(`${ownerPath}.name#ike-policy`);
       commands.push(`set security ike gateway ${gwName} ike-policy ${policyRef}`);
-      // Bug 7 fix: Use resolved external interface instead of raw vendor interface name
-      commands.push(`set security ike gateway ${gwName} external-interface ${resolvedExtIf}`);
+      commands.push(`set security ike gateway ${gwName} external-interface ${external}`);
       if (vpn.ike_gateway?.ike_version === 'v2') {
         commands.push(`set security ike gateway ${gwName} version v2-only`);
       }
@@ -3690,8 +3734,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
     commands.push(`set security ipsec vpn ${vpnName} ike gateway ${gatewayRef}`);
     commands.push(`set security ipsec vpn ${vpnName} ike ipsec-policy ${ipsecPolicyRef}`);
     if (vpn.tunnel_interface) {
-      const mappedTunnel = mapInterfaceName(vpn.tunnel_interface, interfaceMappings);
-      const bindIf = mappedTunnel.startsWith('st0') ? mappedTunnel : 'st0.0';
+      const bindIf = tunnelBindInterface(vpn, interfaceMappings);
       commands.push(`set security ipsec vpn ${vpnName} bind-interface ${bindIf}`);
     }
 
@@ -4067,7 +4110,7 @@ function convertQosConfig(qosConfig, commands, warnings, summary, interfaceMappi
       summary.qos_configs_converted = (summary.qos_configs_converted || 0) + 1;
     } else if (qos.type === 'interface-cos') {
       // Interface CoS binding
-      const ifName = mapInterfaceName(qos.interface || 'ge-0/0/0', interfaceMappings);
+      const ifName = mapPhysicalInterface(qos.interface || 'ge-0/0/0', interfaceMappings);
       if (qos.scheduler_map) {
         const schedulerMap = identifiers.nameForReference(`${qosPath}.scheduler_map`);
         commands.push(`set class-of-service interfaces ${ifName} scheduler-map ${schedulerMap}`);
@@ -4105,7 +4148,7 @@ function convertQosConfig(qosConfig, commands, warnings, summary, interfaceMappi
         }
       }
       if (qos.interface) {
-        const ifName = mapInterfaceName(qos.interface, interfaceMappings);
+        const ifName = mapPhysicalInterface(qos.interface, interfaceMappings);
         commands.push(`set class-of-service interfaces ${ifName} scheduler-map ${name}`);
       }
       summary.qos_configs_converted = (summary.qos_configs_converted || 0) + 1;
@@ -4911,11 +4954,13 @@ export function convertMergedToSrxSetCommands(configSlots, crossLsLinks = [], gl
     setInteger(link.lt2Unit, { min: 0, max: 16385 }, `crossLsLinks[${index}].lt2Unit`);
   });
 
+  const separatedSlots = separateSlotZones(configSlots, crossLsLinks);
+  ({ configSlots, crossLsLinks } = separatedSlots);
   const identifiers = planMergedJunosIdentifiers(configSlots, crossLsLinks, globalConfig);
   const globalIdentifierPath = localPath => `globalConfig.${localPath}`;
   const allCommands = [];
   allCommands.push(setComment(versionStamp(globalConfig?.llmModel), 'version'));
-  const allWarnings = [...identifiers.warnings];
+  const allWarnings = [...identifiers.warnings, ...separatedSlots.warnings];
   const perLsSummaries = [];
 
   // 1. Global chassis-level config (not inside any LS)

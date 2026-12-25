@@ -220,8 +220,12 @@ function validateSchedules(schedules, basePath) {
       setEnum(String(day).toLowerCase(), days, `${schedulePath}.days[${dayIndex}]`)
     ));
     if (schedule.type === 'recurring') {
-      for (const key of ['start', 'end']) {
-        if (schedule[key]) setToken(schedule[key], `${schedulePath}.${key}`, /^(?:[01]\d|2[0-3]):[0-5]\d$/);
+      const times = [[schedule, schedulePath], ...Object.entries(schedule.day_times || {})
+        .map(([day, dayTime]) => [dayTime, `${schedulePath}.day_times.${day}`])];
+      for (const [time, timePath] of times) {
+        for (const key of ['start', 'end']) {
+          if (time[key]) setToken(time[key], `${timePath}.${key}`, /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);
+        }
       }
     }
   });
@@ -292,9 +296,8 @@ function validateVpn(tunnels, basePath) {
     if (gateway.external_interface) validateInterfaceName(gateway.external_interface, `${vpnPath}.ike_gateway.external_interface`);
     if (vpn.tunnel_interface) validateInterfaceName(vpn.tunnel_interface, `${vpnPath}.tunnel_interface`);
     if (gateway.address) validateNetworkEndpoint(gateway.address, `${vpnPath}.ike_gateway.address`);
-    if (gateway.local_address && !/^(?:ge|xe|et|ae|lo|irb|reth)-?\d/i.test(gateway.local_address)) {
-      setAddressOrPrefix(gateway.local_address, `${vpnPath}.ike_gateway.local_address`);
-    }
+    // An address or a vendor interface name; the token pattern covers both.
+    if (gateway.local_address) validateInterfaceName(gateway.local_address, `${vpnPath}.ike_gateway.local_address`);
     (vpn.proxy_id || []).forEach((selector, selectorIndex) => {
       if (selector.local) setAddressOrPrefix(selector.local, `${vpnPath}.proxy_id[${selectorIndex}].local`);
       if (selector.remote) setAddressOrPrefix(selector.remote, `${vpnPath}.proxy_id[${selectorIndex}].remote`);
@@ -471,7 +474,7 @@ function validateDhcp(entries, basePath) {
 
 function validateRate(value, fieldPath) {
   const text = assertSafeScalar(value, fieldPath);
-  if (!/^(?:\d+(?:\.\d+)?(?:[kKmMgGtT](?:bps)?|bps|%)?|\d+(?:\.\d+)? percent|remainder)$/.test(text)) {
+  if (!/^(?:\d+(?:\.\d+)?(?:[kKmMgGtT](?:bps)?|bps|%)?|\d+(?:\.\d+)? percent|percent \d+|remainder)$/.test(text)) {
     throw new JunosSerializationError(fieldPath, 'rate', 'expected a numeric rate, percentage, or remainder');
   }
 }

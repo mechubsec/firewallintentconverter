@@ -133,7 +133,7 @@ config firewall address`);
 
     it('emits the same interface-scoped rule-set in XML, without a warning', () => {
       const { xml, warnings } = buildSrxXml(parse(withZone(['port1', 'port3'])));
-      expect(xml).toContain('<name>WAN-to-any-port1</name>\n          <from><interface>port1</interface></from>');
+      expect(xml).toContain('<name>WAN-to-any-port1</name>\n          <from><interface>ge-0/0/0.0</interface></from>');
       expect(xml).not.toMatch(/<rule-set>\s*<name>WAN-to-any-port1<\/name>\s*<from><zone>/);
       expect(warnings.some(isWidening)).toBe(false);
     });
@@ -150,7 +150,7 @@ config firewall address`);
       const zone = config.zones.find((candidate) => candidate.name === 'WAN');
       zone.interfaces = [...zone.interfaces, 'port3'];
       expect(natLines(run(config).commands).some((line) => / from interface /.test(line))).toBe(true);
-      expect(buildSrxXml(config).xml).toContain('<from><interface>port1</interface></from>');
+      expect(buildSrxXml(config).xml).toContain('<from><interface>ge-0/0/0.0</interface></from>');
     });
 
     const withMapping = { port1: 'ge-0/0/5', port3: 'ge-0/0/7' };

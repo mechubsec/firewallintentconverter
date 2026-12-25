@@ -1694,7 +1694,8 @@ function parseScheduleObjects(vsys, warnings = []) {
             const dayShort = day.charAt(0).toUpperCase() + day.slice(1, 3);
             days.push(dayShort);
             // Time ranges are in "HH:MM-HH:MM" format
-            const ranges = extractMembers(weekly[day]);
+            // Exports wrap ranges in <member>; a bare value must not become a schedule without times.
+            const ranges = typeof weekly[day] === 'string' ? [weekly[day]] : extractMembers(weekly[day]);
             if (ranges.length > 1) {
               warnings.push(createWarning('warning', `schedule/${name}`,
                 `Schedule "${name}" has several time ranges on ${day} — only the first is converted`,
@@ -2508,7 +2509,7 @@ function parseSyslogConfig(config, warnings) {
           name: srv['@_name'] || srv.name || profileName,
           server: srv.server || srv['@_name'] || '',
           port: parseInt(srv.port || '514', 10),
-          transport: srv.transport || 'udp',
+          transport: (srv.transport || 'udp').toLowerCase(),
           facility: srv.facility || 'LOG_USER',
           profile: profileName,
         });

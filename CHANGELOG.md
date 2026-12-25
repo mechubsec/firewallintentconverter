@@ -2,34 +2,6 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
-
-### Security
-- Custom services no longer change into a predefined application with other ports.
-  Convert configs again that use one of these:
-  - a service that limits the source port. It became, for example, `junos-https`
-    and allowed any source port (PAN-OS, FortiGate, ASA, Huawei, SRX)
-  - an Azure rule with a source port. Source port 5000 to port 8080 opened ports
-    5000-8080
-  - a service with a standard name but other ports. `ssh` on TCP 2222 became port 22,
-    and `http` on TCP 80 and 8080 became port 80 only, also in deny rules
-
-### Fixed
-- XML output works for AWS, Azure and GCP configs, and defines every application
-  that a rule uses.
-- SRX configs with a custom application on a non-standard port convert. They stopped
-  with an error.
-- Check Point rules with a source port on a standard port convert. They were
-  deactivated.
-- Services added in the greenfield interview keep their port.
-
-### Changed
-- Cloud rules for a standard port use the predefined application, such as
-  `junos-https` instead of `tcp-443`.
-- Services with several ports or a port range, such as `RTSP` or `H323` in FortiGate,
-  become custom applications with exactly those ports. These set no
-  `application-protocol`: add it if the traffic needs a Junos ALG.
-
 ## [1.5.0] - 2026-12-25
 
 **Version 1.4.1 and earlier could export wrong addresses.** The page hides
@@ -46,6 +18,14 @@ If you used output from the page:
   endpoints and traffic selectors.
 - Do not continue from a project saved by an earlier version: it still holds the
   wrong addresses.
+
+**Earlier versions could also allow other traffic than the source.** Convert again if
+the source has one of these; the details are under Security:
+
+- a service that limits the source port, or one with a standard name and other ports
+- FortiGate interfaces such as `wan1` and `lan`, or `dmz` and `internal1`
+- several logical systems that you keep as a single config
+- a schedule with different times per day, for XML output
 
 **Some names stay readable in the hidden text.** Check it before you share it or
 send it to an AI provider. These are not hidden:
@@ -75,6 +55,33 @@ OPNsense import has not been checked against a real firewall either.
 - Saving a project after a parse failed for every vendor with "Project state
   contains an unsupported value." A sanitized export is still refused when an
   original value remains in the project; use the encrypted export then.
+- All 25 built-in samples convert to set commands and XML. 13 of them stopped with an
+  error in at least one format, as did other configs with:
+  - a VPN whose IKE gateway names an interface (PAN-OS, FortiGate, ASA). If the
+    interface has no SRX port, as with an ASA `nameif`, the VPN is left out with a
+    warning
+  - a schedule that gives seconds (SRX, Huawei)
+  - logical systems that use the same zone name (SRX). As a single config, these zones
+    get the name of the logical system in front, such as `LS-DC-trust`. This also
+    works in merge mode
+  - a custom application on a non-standard port (SRX)
+  - a custom port, for XML output (AWS, Azure, GCP)
+- XML output names interfaces like set commands do, in every section: the port you
+  mapped, or the port the converter guesses. Without a mapping it kept source names such
+  as `wan1`, and OSPF, HA, DHCP relay and class of service kept them always.
+- XML output defines custom applications on standard ports. Rules used them, but they
+  were missing.
+- VPNs in XML output have the external interface, the tunnel interface, PFS and a
+  pre-shared key, like in set commands. The key is the placeholder `CHANGE-ME`. Both
+  formats now warn about it for each VPN: set your own key before you commit. VPNs that
+  authenticate with certificates get no key, and a warning to add the certificate.
+- Chassis cluster fabric members and class of service use the physical port, such as
+  `ge-0/0/1`. Set commands wrote a unit (`ge-0/0/1.0`) for a mapped interface.
+- Services added in the greenfield interview keep their port.
+- PAN-OS schedules without `<member>` keep their times, and syslog transport `UDP` or
+  `TCP` in capitals is read.
+- SRX class-of-service rates in percent keep their number.
+- EVPN output no longer repeats `vrf-target` as `vrf-import` and `vrf-export`.
 - SRX configs with a DHCP pool or a syslog `source-address` could not be
   converted.
 - XML output was malformed when the address book held a dynamic, geography or
@@ -106,6 +113,21 @@ OPNsense import has not been checked against a real firewall either.
 - Bump fast-xml-parser from 5.12.0 to 5.12.1 (CVE-2026-141469, moderate).
   The new OPNsense import runs the affected check on the file you load, so a
   crafted file could freeze the browser tab.
+- Custom services no longer change into a predefined application with other ports:
+  - a service that limits the source port became, for example, `junos-https` and
+    allowed any source port (PAN-OS, FortiGate, ASA, Check Point, Huawei, SRX)
+  - an Azure rule from source port 5000 to port 8080 opened ports 5000-8080
+  - `ssh` on TCP 2222 became port 22, and `http` on TCP 80 and 8080 became port 80
+    only, also in deny rules
+- Two interfaces of one firewall no longer get the same SRX port, unless you map them
+  so. FortiGate `wan1` and `lan`, or `dmz` and `internal1`, shared one in set commands,
+  and a zone lost its interface or got the address of the other one. A warning names
+  each interface that moves to a free port.
+- SRX logical systems that you keep as a single config: a policy or NAT rule for zone
+  `any` now covers only the zones of its own logical system, not those of all. If a
+  system lacks the zone that a rule needs, the rule gets an empty zone and a warning.
+- XML schedules keep different times per day. Each day got the first start time and the
+  last end time.
 - SonicWall access rules are deactivated, with a warning, when they use
   included or excluded users, Geo-IP, country, Botnet, SaaS or IOC filters, a
   source port, a schedule, a missing or incomplete address or service (MAC and
@@ -131,9 +153,8 @@ OPNsense import has not been checked against a real firewall either.
   access role, negated service or negated Any, Internet, group-with-exclusion,
   an unsupported, unresolved or unnamed object, an address object without an
   address, an empty group or cell, a missing or self-referencing inline layer,
-  or a service that cannot be matched exactly (no or invalid port, source port
-  on a predefined application's port, protocol signature, match expression,
-  ICMPv6 type or code, unsupported service type).
+  or a service that cannot be matched exactly (no or invalid port, protocol
+  signature, match expression, ICMPv6 type or code, unsupported service type).
 - Allows that depend on other ordered layers, or on rules missing from a partial
   export, are deactivated.
 - The implicit drop of a Check Point inline layer is now emitted. A layer whose
@@ -220,32 +241,24 @@ OPNsense import has not been checked against a real firewall either.
   hidden in places. The top of this section lists them. A name kept because one of
   its uses could not be replaced is listed as "Readable Name" under Sanitized
   Objects.
+- Cloud rules for a standard port use the predefined application, such as
+  `junos-https` instead of `tcp-443`.
+- Services with several ports or a port range, such as `RTSP` or `H323` in FortiGate,
+  become custom applications with exactly those ports. These set no
+  `application-protocol`: add it if the traffic needs a Junos ALG.
 
 ### Known limitations
-- **Some custom services change, so a converted policy can allow other traffic than
-  the source.** There is no warning, and earlier versions do the same. Check every rule
-  that limits the source port, and every custom service named like a standard one:
-  - PAN-OS, FortiGate, ASA and Huawei: a service with a source port becomes a
-    predefined application, such as `junos-https` for TCP 443, and then allows any
-    source port
-  - SRX: a custom application loses its `source-port`
-  - Azure: the source port ends up in the destination ports. Source port 5000 to
-    port 8080 becomes ports 5000-8080
-  - a service with a standard name but another port, such as `ssh` on TCP 2222,
-    becomes the predefined application, here `junos-ssh` on port 22
-- XML output for AWS, Azure and GCP stops with an error, or uses applications that it
-  does not define. The second also happens for SRX custom applications on a standard
-  port. Use set commands for these.
+- The changes in this version were tested with synthetic configs. The output was not
+  loaded on an SRX: run a commit check before you use it.
 - Domain names, e-mail addresses and BGP AS numbers are hidden but not restored
   in the output, so check `dns-name` and AS number lines.
-- Some configs stop with an error and give no output, as in earlier versions. 13
-  of the 25 built-in samples are affected:
-  - PAN-OS, FortiGate and ASA configs with a VPN whose IKE gateway names an
-    interface instead of an address
-  - SRX and Huawei configs with a schedule that gives seconds (`08:00:00`)
-  - SRX configs with logical systems that use the same zone name
-  - SRX configs with a custom application on a non-standard port
-  - AWS, Azure and GCP configs with a custom port, for XML output
+- FortiGate DoS policies: the screen goes to a zone named like the interface, such as
+  `wan1`. Attach it to the zone that holds the interface.
+- GCP rules for a whole protocol without ports, such as `tcp` or `esp`: the rule uses an
+  application that is a deactivated placeholder in set commands and missing in XML.
+  Define it before you commit.
+- Merging several firewalls does not check whether two of them use the same SRX port.
+  Map the interfaces first.
 
 ## [1.4.1] - 2026-11-12
 
