@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+The Check Point importer was built from public documentation and synthetic data
+and is untested against a real export.
+
+### Security
+- Check Point rules no longer match more than the source rule. Rules with a VPN
+  community, content, time object, install-on, access role, negated service,
+  Internet, group-with-exclusion, unconverted or unresolved object, or missing
+  inline layer are deactivated with a warning.
+- The implicit cleanup (drop) of a Check Point inline layer is now emitted, and
+  allows that depend on other ordered layers or on rules missing from a partial
+  export are deactivated.
+
+### Fixed
+- Check Point automatic NAT defined only on objects was lost.
+- Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
+  placeholder.
+- Self-referencing Check Point inline layers crashed the parser.
+
 ## [1.4.1] - 2026-11-12
 
 ### Security
