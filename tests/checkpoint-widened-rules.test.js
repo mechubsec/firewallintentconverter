@@ -212,3 +212,23 @@ describe('Check Point zones', () => {
     expect(result.warnings.find((warning) => /zone unknown/i.test(warning.message)).severity).toBe('warning');
   });
 });
+
+describe('Check Point gateway-scoped NAT rows and hostile shapes', () => {
+  it('does not convert a NAT rule installed only on one gateway', () => {
+    const row = { type: 'nat-rule', method: 'hide', 'original-source': 'net', 'translated-source': 'web', 'install-on': ['gw'] };
+    const result = one({}, [{ uid: 'gw', type: 'simple-gateway', name: 'gw-branch' }], { 'nat-rulebase': { rulebase: [row] } });
+    expect(result.intermediateConfig.nat_rules).toHaveLength(0);
+    expect(messages(result.warnings)).toMatch(/NAT rule.*gw-branch.*not converted/);
+  });
+
+  it('walks a very long group chain without overflowing the stack', () => {
+    const chain = Array.from({ length: 30000 }, (_, index) => ({
+      uid: `g${index}`, type: 'group', name: `g${index}`, members: [index < 29999 ? `g${index + 1}` : 'web'],
+    }));
+    expect(() => one({ source: ['g0'] }, chain)).not.toThrow();
+  });
+
+  it('does not crash on a cell that is not an array', () => {
+    expect(() => one({ source: 'net' })).not.toThrow();
+  });
+});

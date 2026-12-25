@@ -21,6 +21,8 @@ and is untested against a real export.
 - Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
   placeholder.
 - Self-referencing Check Point inline layers crashed the parser.
+- Check Point NAT rules installed only on specific gateways are no longer
+  converted; a warning names them.
 
 ## [1.4.1] - 2026-11-12
 

@@ -1069,7 +1069,7 @@ function expandInlineLayer(parent, context, layerName, sectionName, openLayers) 
 
   const last = layer.rulebase.flatMap(entry => entry?.rulebase || [entry]).at(-1);
   const endsInCatchAll = last?.type === 'access-rule' && last.enabled !== false && !last['inline-layer']
-    && ['source', 'destination', 'service'].every(cell => (last[cell] || []).every(entry => isUnrestricted(entry, context.uidMap)))
+    && ['source', 'destination', 'service'].every(cell => [last[cell] || []].flat().every(entry => isUnrestricted(entry, context.uidMap)))
     && unexpressedConditions(last, context.uidMap).length === 0;
   if (layer['implicit-cleanup-action'] !== 'accept' && !endsInCatchAll) {
     const { 'inline-layer': _ref, comments: _comments, track: _track, ...match } = parent;
@@ -1091,21 +1091,33 @@ function isUnrestricted(ref, uidMap) {
 }
 
 /**
- * Says why an object in a source, destination or service cell cannot be matched exactly,
- * looking through groups. `seen` stops group cycles.
+ * Says why objects in a source, destination or service cell cannot be matched exactly,
+ * looking through groups (iteratively, so long group chains cannot overflow the stack).
+ * `seen` stops group cycles.
  */
-function unexpressedObject(ref, uidMap, isService, seen) {
-  if (isUnrestricted(ref, uidMap)) return [];
-  const obj = resolveUid(ref, uidMap);
-  if (!obj) return [`unresolved object "${extractUidString(ref)}"`];
-  if (seen.has(obj)) return [];
-  seen.add(obj);
-  if (obj.type === 'group-with-exclusion') return [`group with exclusion "${obj.name}"`];
-  if (obj.name === 'All_Internet' || obj.name === 'Internet') return [`"${obj.name}" (depends on gateway topology)`];
-  if (Array.isArray(obj.members)) return obj.members.flatMap(member => unexpressedObject(member, uidMap, isService, seen));
-  // Access roles are reported separately
-  if (isService || obj.type === 'access-role' || CONVERTED_ADDRESS_TYPES.has(obj.type)) return [];
-  return [`object "${obj.name}" of type ${obj.type || 'unknown'}`];
+function unexpressedObjects(refs, uidMap, isService, seen) {
+  const reasons = [];
+  const pending = [refs].flat().reverse();
+  while (pending.length > 0) {
+    const ref = pending.pop();
+    if (isUnrestricted(ref, uidMap)) continue;
+    const obj = resolveUid(ref, uidMap);
+    if (!obj) {
+      reasons.push(`unresolved object "${extractUidString(ref)}"`);
+      continue;
+    }
+    if (seen.has(obj)) continue;
+    seen.add(obj);
+    if (obj.type === 'group-with-exclusion') reasons.push(`group with exclusion "${obj.name}"`);
+    else if (obj.name === 'All_Internet' || obj.name === 'Internet') reasons.push(`"${obj.name}" (depends on gateway topology)`);
+    else if (Array.isArray(obj.members)) {
+      for (let i = obj.members.length - 1; i >= 0; i--) pending.push(obj.members[i]);
+    } else if (!isService && obj.type !== 'access-role' && !CONVERTED_ADDRESS_TYPES.has(obj.type)) {
+      // Access roles are reported separately
+      reasons.push(`object "${obj.name}" of type ${obj.type || 'unknown'}`);
+    }
+  }
+  return reasons;
 }
 
 /**
@@ -1121,11 +1133,11 @@ function unexpressedConditions(rule, uidMap) {
     reasons.push(`${label} ${names.join(', ')}`);
   }
   if (rule['service-negate'] === true) reasons.push('negated service');
-  const identityRefs = [...(rule.source || []), ...(rule.destination || [])];
+  const identityRefs = [rule.source || [], rule.destination || []].flat();
   if (identityRefs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
   const seen = new Set();
   for (const [cell, isService] of [['source', false], ['destination', false], ['service', true]]) {
-    reasons.push(...(rule[cell] || []).flatMap(ref => unexpressedObject(ref, uidMap, isService, seen)));
+    reasons.push(...unexpressedObjects(rule[cell] || [], uidMap, isService, seen));
   }
   return reasons;
 }
@@ -1747,6 +1759,18 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
     warnings.push(createWarning('warning', `nat/${name}`,
       `NAT rule "${name}" is disabled — not converted`,
       'Add it to the SRX by hand, deactivated, if you want to keep it'));
+    return null;
+  }
+
+  // Installed on specific gateways only: converting it would translate traffic on every gateway.
+  const gateways = [rule['install-on'] || []].flat()
+    .filter(ref => !isUnrestricted(ref, uidMap) && (resolveUid(ref, uidMap)?.name || ref) !== 'All');
+  if (gateways.length > 0) {
+    const name = rule.name || `NAT-${ruleIndex}`;
+    const gatewayNames = gateways.map(ref => resolveUid(ref, uidMap)?.name || extractUidString(ref)).join(', ');
+    warnings.push(createWarning('warning', `nat/${name}`,
+      `NAT rule "${name}" is installed only on ${gatewayNames} — not converted`,
+      'Add it by hand if the SRX replaces that gateway'));
     return null;
   }
 
