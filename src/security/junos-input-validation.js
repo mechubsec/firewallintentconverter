@@ -220,8 +220,12 @@ function validateSchedules(schedules, basePath) {
       setEnum(String(day).toLowerCase(), days, `${schedulePath}.days[${dayIndex}]`)
     ));
     if (schedule.type === 'recurring') {
-      for (const key of ['start', 'end']) {
-        if (schedule[key]) setToken(schedule[key], `${schedulePath}.${key}`, /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);
+      const times = [[schedule, schedulePath], ...Object.entries(schedule.day_times || {})
+        .map(([day, dayTime]) => [dayTime, `${schedulePath}.day_times.${day}`])];
+      for (const [time, timePath] of times) {
+        for (const key of ['start', 'end']) {
+          if (time[key]) setToken(time[key], `${timePath}.${key}`, /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/);
+        }
       }
     }
   });

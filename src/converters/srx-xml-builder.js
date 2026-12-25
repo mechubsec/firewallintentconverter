@@ -10,7 +10,7 @@
  * Phase 2+: Full XML with NAT, routing, VPN, UTM.
  */
 
-import { withDefaultInterfaceMappings } from './srx-interface-names.js';
+import { separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { sanitizeJunosName, mapAppToJunos, hasSpecificService, mapProfileToSrx, createWarning, isPredefEquivalent, normalizeAddressPrefix } from '../parsers/parser-utils.js';
 import {
   setEnum,
@@ -78,8 +78,9 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
     )),
   };
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
-  interfaceMappings = lagResolution.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings];
+  const ports = separateInterfacePorts(config, lagResolution.interfaceMappings);
+  interfaceMappings = ports.interfaceMappings;
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings, ...ports.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
   };
@@ -1136,9 +1137,10 @@ function buildSchedulersXml(schedules, lines, identifierNames) {
           thursday: ['<thursday>', '</thursday>'], friday: ['<friday>', '</friday>'],
           saturday: ['<saturday>', '</saturday>'],
         }[dayTag];
+        const dayTime = sched.day_times?.[day] || sched;
         lines.push(`      ${dayElements[0]}`);
-        if (sched.start) lines.push(`        <start-time>${xmlText(sched.start)}</start-time>`);
-        if (sched.end) lines.push(`        <stop-time>${xmlText(sched.end)}</stop-time>`);
+        if (dayTime.start) lines.push(`        <start-time>${xmlText(dayTime.start)}</start-time>`);
+        if (dayTime.end) lines.push(`        <stop-time>${xmlText(dayTime.end)}</stop-time>`);
         lines.push(`      ${dayElements[1]}`);
       }
     } else if (sched.type === 'onetime') {

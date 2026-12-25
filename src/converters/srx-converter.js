@@ -44,7 +44,7 @@ import {
   planMergedJunosIdentifiers,
 } from '../security/junos-identifiers.js';
 import { canonicalizeJunosSecurityFeatures } from '../security/junos-identifier-catalog.js';
-import { mapInterfaceName, withDefaultInterfaceMappings } from './srx-interface-names.js';
+import { mapInterfaceName, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateSetOutput } from '../security/junos-output-validation.js';
 import { findPolicyReferenceIssues, findNegationIssues, findUnresolvedServiceGroups } from '../security/policy-reference-integrity.js';
@@ -99,8 +99,9 @@ export function convertToSrxSetCommands(config, interfaceMappings = {}, targetCo
   const commands = [];
   commands.push(setComment(versionStamp(options.llmModel), 'version'));
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
-  interfaceMappings = lagResolution.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings];
+  const ports = separateInterfacePorts(config, lagResolution.interfaceMappings);
+  interfaceMappings = ports.interfaceMappings;
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings, ...ports.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
     zones_converted: 0,
