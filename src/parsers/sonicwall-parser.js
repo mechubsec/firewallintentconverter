@@ -865,7 +865,7 @@ function unexpressedConditions(rule, scheduleName) {
   if (!isKnownReference(rule.destination?.address)) conditions.push('unrecognised destination address');
   if (!isKnownReference(rule.service)) conditions.push('unrecognised service');
   if (!rule.from || !rule.to) conditions.push('missing from/to zone');
-  if (!/^(allow|permit|deny|discard|drop)$/i.test(rule.action)) conditions.push('unreadable action');
+  if (!['allow', 'permit', 'deny', 'discard', 'drop'].includes(String(rule.action).toLowerCase())) conditions.push('unreadable action');
   const unrecognised = rule.unrecognisedSettings ?? [];
   for (const setting of Array.isArray(unrecognised) ? unrecognised : ['unrecognisedSettings']) {
     conditions.push(`unrecognised setting "${setting}"`);
@@ -1363,7 +1363,7 @@ function parseCliAddressObjects(lines, warnings) {
     const [, family = '', name] = words;
     // An indented bare name is a group member, not a definition
     if (!name || (indented && words.length <= 3)) continue;
-    const at = words.findIndex((word, index) => index > 2 && /^(host|network|range|domain)$/i.test(word));
+    const at = words.findIndex((word, index) => index > 2 && ['host', 'network', 'range', 'domain'].includes(word.toLowerCase()));
     const type = at < 0 ? '' : words[at].toLowerCase();
     const [first, second] = at < 0 ? [] : words.slice(at + 1);
     const host = family.toLowerCase() === 'ipv6' ? '128' : '32';
@@ -1450,7 +1450,7 @@ function parseCliServiceObjects(lines, warnings, skipped) {
   for (const { words, indented } of cliDefinitions(lines, 'service-object')) {
     const name = words[1];
     if (!name || (indented && words.length <= 2)) continue;
-    const at = words.findIndex((word, index) => index > 1 && /^(tcp|udp)$/i.test(word));
+    const at = words.findIndex((word, index) => index > 1 && ['tcp', 'udp'].includes(word.toLowerCase()));
     const [protocol, begin, end] = at < 0 ? [] : words.slice(at);
     const portRange = protocol ? parsePortRange({ begin, end }) : null;
     if (!portRange) {
@@ -1798,13 +1798,19 @@ function natTopology(interfaces, zones) {
   return { zoneByInterface, interfaceAddresses, interfaceCount, knownZones };
 }
 
+/** "X1" for the built-in address name "X1 IP"; undefined for any other name. */
+function interfaceOfIpName(name) {
+  const text = String(name);
+  return text.length > 3 && text.toUpperCase().endsWith(' IP') ? text.slice(0, -3) : undefined;
+}
+
 /**
  * Unwraps the earlier `{ address: [ref] }` layout and turns a built-in
  * "<interface> IP" match into that interface's static address.
  */
 function natMatchField(field, { interfaceAddresses, addressObjects }) {
   const reference = field?.address?.length === 1 ? field.address[0] : field;
-  const port = /^(.+) IP$/i.exec(String(reference?.name))?.[1];
+  const port = interfaceOfIpName(reference?.name);
   if (!interfaceAddresses.has(port) || addressObjects.some(obj => obj.name === reference.name)) return reference;
   return { name: interfaceAddresses.get(port) };
 }
@@ -1824,9 +1830,8 @@ function natZone(field, { zoneByInterface, knownZones }) {
  */
 function isInterfaceNat(rule, dstZone, { zoneByInterface, interfaceCount, addressObjects }) {
   const name = resolveNatAddress(rule.translated_source);
-  const found = /^(.+) IP$/i.exec(String(name));
-  if (!found || addressObjects.some(obj => obj.name === name)) return false;
-  const [, port] = found;
+  const port = interfaceOfIpName(name);
+  if (!port || addressObjects.some(obj => obj.name === name)) return false;
   if (rule.outbound === port) return true;
   const zone = port === 'WAN Primary' ? 'WAN' : zoneByInterface.get(port);
   return Boolean(zone) && dstZone === zone && interfaceCount.get(zone) === 1;
@@ -1901,7 +1906,7 @@ const BUILTIN_NAT_SERVICES = {
  */
 function natServiceMatch(field, serviceObjects, declaredServices) {
   if (!field || field.any === true || field.original === true) return undefined;
-  if (typeof field === 'string' && /^(any|original)$/i.test(field)) return undefined;
+  if (typeof field === 'string' && ['any', 'original'].includes(field.toLowerCase())) return undefined;
   const name = typeof field === 'string' ? field : field.name;
   const service = serviceObjects.find(item => item.name === name);
   if (!service && declaredServices.has(name)) return null;
