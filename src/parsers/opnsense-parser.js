@@ -389,7 +389,10 @@ function resolveValue(context, value, family) {
  */
 function resolveField(context, values, negated, family, label, conditions, notes, narrowed) {
   const wildcard = family === 'inet' ? 'any-ipv4' : family === 'inet6' ? 'any-ipv6' : 'any';
-  if (values.length === 0 || values.includes('any')) return { names: [wildcard], negate: false, wildcard: true };
+  if (values.length === 0 || values.includes('any')) {
+    if (negated) conditions.push(`inverted any ${label}`);
+    return { names: [wildcard], negate: false, wildcard: true };
+  }
   const results = values.map((value) => resolveValue(context, value, family));
   for (const result of results) {
     if (result.problem) conditions.push(`${label}: ${result.problem}`);

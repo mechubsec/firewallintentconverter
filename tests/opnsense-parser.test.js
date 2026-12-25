@@ -142,6 +142,12 @@ describe('conditions', () => {
     expect(xmlOutput(result)).toContain('<source-address>any-ipv6</source-address>');
   });
 
+  it.each(['source', 'destination'])('deactivates an inverted any %s, which matches nothing', (side) => {
+    const result = parse({ mvc: rule('r', { [`${side}_not`]: 1 }) + rule('empty', { sequence: 2, [`${side}_net`]: '', [`${side}_not`]: 1 }) });
+    expect(policies(result).filter((item) => item.name !== 'default-deny').map((item) => item.disabled)).toEqual([true, true]);
+    expect(warningsFor(result, 'r')).toContain(`inverted any ${side}`);
+  });
+
   it('deactivates inexpressible conditions', () => {
     const result = parse({
       mvc: rule('flags', { tcpflags1: 'syn' }) + rule('sport', { sequence: 2, protocol: 'TCP', source_port: '1024' })
