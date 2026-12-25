@@ -596,6 +596,73 @@ function expandBracketList(cmd) {
   return match[2].split(/\s+/).map(value => `${match[1]} ${value}`);
 }
 
+const FLAG_STATEMENTS = new Set([
+  'source-address-excluded', 'destination-address-excluded', 'session-init', 'session-close',
+]);
+const MATCH_STATEMENTS = new Set([
+  'source-address', 'destination-address', 'source-address-excluded', 'destination-address-excluded',
+  'source-address-name', 'destination-address-name', 'application', 'dynamic-application', 'url-category',
+  'source-identity', 'source-end-user-profile', 'from-zone', 'to-zone', 'protocol', 'source-port', 'destination-port',
+]);
+const LOG_STATEMENTS = new Set(['session-init', 'session-close']);
+const APPLICATION_STATEMENTS = new Set([
+  'description', 'application-protocol', 'protocol', 'source-port', 'destination-port', 'inactivity-timeout',
+  'icmp-type', 'icmp-code', 'icmp6-type', 'icmp6-code', 'ether-type', 'rpc-program-number', 'uuid',
+]);
+const APPLICATION_SET_STATEMENTS = new Set(['description', 'application', 'application-set']);
+const ADDRESS_SET_STATEMENTS = new Set(['description', 'address', 'address-set']);
+
+/** The statements that may follow one another right after `tokens[index]`, if any. */
+function siblingStatementsAfter(tokens, index) {
+  const [grandparent, parent, token] = [tokens[index - 2], tokens[index - 1], tokens[index]];
+  if (token === 'match' && (grandparent === 'policy' || grandparent === 'rule')) return MATCH_STATEMENTS;
+  if (token === 'log' && parent === 'then') return LOG_STATEMENTS;
+  if (parent === 'application' && grandparent === 'applications') {
+    // What follows `term <name>` belongs to that term, not to the application
+    return tokens.includes('term', index + 1) ? null : APPLICATION_STATEMENTS;
+  }
+  if (parent === 'application-set' && grandparent === 'applications') return APPLICATION_SET_STATEMENTS;
+  // `address-book address-set <name>` in a zone, `address-book <book> address-set <name>` elsewhere
+  if (parent === 'address-set' && (grandparent === 'address-book' || tokens[index - 3] === 'address-book')) return ADDRESS_SET_STATEMENTS;
+  return null;
+}
+
+/**
+ * Junos takes several statements on one line: `match source-address any destination-address web`.
+ * Returns one path per statement and list value, so `web` does not end up nested under `any`.
+ */
+function splitStatements(tokens) {
+  const parentIndex = tokens.findIndex((_, index) => siblingStatementsAfter(tokens, index));
+  if (parentIndex === -1) return [tokens];
+  const known = siblingStatementsAfter(tokens, parentIndex);
+  const parentPath = tokens.slice(0, parentIndex + 1);
+
+  const paths = [];
+  let next = parentIndex + 1;
+  while (next < tokens.length) {
+    const keyword = tokens[next++];
+    let values = [];
+    if (!FLAG_STATEMENTS.has(keyword) && next < tokens.length) {
+      const listEnd = keyword !== 'description' && tokens[next].startsWith('[')
+        ? tokens.findIndex((token, index) => index >= next && token.endsWith(']')) : -1;
+      const end = listEnd === -1 ? next : listEnd;
+      values = tokens.slice(next, end + 1);
+      if (listEnd !== -1) {
+        values[0] = values[0].slice(1);
+        values.push(values.pop().slice(0, -1));
+        values = values.filter(Boolean);
+      }
+      next = end + 1;
+    }
+    // Anything else, such as `to 90` after a port, belongs to the statement before it
+    const rest = [];
+    while (next < tokens.length && !known.has(tokens[next])) rest.push(tokens[next++]);
+    if (values.length === 0) paths.push([...parentPath, keyword, ...rest]);
+    for (const value of values) paths.push([...parentPath, keyword, value, ...rest]);
+  }
+  return paths.length > 0 ? paths : [tokens];
+}
+
 const KEY_ORDER = Symbol('keyOrder');
 
 // Null-prototype so names like `__proto__` are plain keys; KEY_ORDER records config
@@ -623,21 +690,13 @@ function orderedEntries(node) {
 function buildConfigTree(setCommands) {
   const tree = newTreeNode();
 
-  for (const cmd of setCommands.flatMap(expandBracketList)) {
-    // Remove "set " or "deactivate " prefix
-    let path;
-    let isDeactivate = false;
-    if (cmd.startsWith('set ')) {
-      path = cmd.substring(4);
-    } else if (cmd.startsWith('deactivate ')) {
-      path = cmd.substring(11);
-      isDeactivate = true;
-    } else {
-      continue;
-    }
+  const statements = setCommands.flatMap(expandBracketList).flatMap(cmd => {
+    if (cmd.startsWith('set ')) return splitStatements(tokenize(cmd.substring(4))).map(tokens => ({ tokens, isDeactivate: false }));
+    if (cmd.startsWith('deactivate ')) return [{ tokens: tokenize(cmd.substring(11)), isDeactivate: true }];
+    return [];
+  });
 
-    // Tokenize respecting quoted strings
-    const tokens = tokenize(path);
+  for (const { tokens, isDeactivate } of statements) {
     if (tokens.length === 0) continue;
 
     // Navigate/create tree nodes
@@ -1013,7 +1072,9 @@ function parseSecurityPolicies(tree, warnings) {
 
   // Junos policies are organized as:
   // security policies from-zone <src> to-zone <dst> policy <name> ...
-  for (const [key, value] of Object.entries(policiesNode)) {
+  // Junos looks up global policies after the zone ones, wherever they are in the text
+  const entries = Object.entries(policiesNode).sort(([first], [second]) => (first === 'global') - (second === 'global'));
+  for (const [key, value] of entries) {
     if (!key.startsWith('from-zone') && key !== 'global') continue;
 
     if (key === 'global') {
@@ -1023,7 +1084,12 @@ function parseSecurityPolicies(tree, warnings) {
         for (const [policyName, policyData] of orderedEntries(policyNode)) {
           if (policyName.startsWith('_')) continue;
           ruleIndex++;
-          policies.push(parseSinglePolicy(policyName, policyData, ['any'], ['any'], ruleIndex, warnings));
+          const [srcZones, dstZones] = ['from-zone', 'to-zone'].map(side => {
+            const node = policyData?.match?.[side];
+            const named = isActiveStatement(node) ? collectKeys(node).filter(zone => isActiveStatement(node[zone])) : [];
+            return named.length > 0 ? named : ['any'];
+          });
+          policies.push(parseSinglePolicy(policyName, policyData, srcZones, dstZones, ruleIndex, warnings));
         }
       }
       continue;
