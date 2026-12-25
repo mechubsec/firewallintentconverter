@@ -224,7 +224,7 @@ function declaredBlocks(text, found) {
     const high = first.value < second.value ? second.value : first.value;
     // No block holds a range that leaves its /8: hide the ends as hosts, with a guard between them.
     if (networkOf(family, low, shortest) !== networkOf(family, high, shortest)) {
-      split.push({ family, value: low }, { family, value: high });
+      split.push(first, second);
       continue;
     }
     let prefix = bits;
@@ -244,6 +244,15 @@ function declaredBlocks(text, found) {
     add(family, value, Math.min(prefix, pad));
     // A host written with a supernet mask (10.1.1.1/8) also needs its own block inside it.
     if (prefix < pad && value !== networkOf(family, value, prefix)) add(family, value, pad);
+  }
+  // An end on the edge of a declared network stays on that edge, not among the network's contents.
+  for (const end of split) {
+    const { family, value } = end;
+    for (let prefix = FAMILY[family].shortest; prefix < FAMILY[family].pad && end.summaryEnd === undefined; prefix += 1) {
+      const base = networkOf(family, value, prefix);
+      const onEdge = value === base || value === base + sizeOf(family, prefix) - 1n;
+      if (onEdge && blocks.has(`${family}/${base}/${prefix}`)) end.summaryEnd = prefix;
+    }
   }
   return { blocks: [...blocks.values()], split };
 }
@@ -349,50 +358,33 @@ function allocate({ blocks, split }, taken) {
   const index = new Map();
   const cursors = new Map();
   // Shortest prefix first, so a parent is placed before its children; otherwise document order.
-  const sorted = [...blocks].sort((a, b) => a.prefix - b.prefix);
+  // Address order when a range crosses a /8, so that what lies inside the range stays inside it.
+  const ordered = new Set(split.map(({ family }) => family));
+  const sorted = [...blocks].sort((a, b) => a.family - b.family
+    || (ordered.has(a.family) ? Number(a.base > b.base) - Number(a.base < b.base) : 0)
+    || a.prefix - b.prefix);
   const crowded = crowdedBlocks(sorted);
   const declared = new Map();
   for (const block of sorted) put(declared, `${block.family}/${block.base}/${block.prefix}`, block);
   const parentOf = (lookup, { family, base, prefix }) => containing(lookup, family, base, prefix - 1);
   const filled = new Set(sorted.map(block => parentOf(declared, block)));
   // A short summary with nothing inside names no one: it may give up its slot.
-  const spare = block => block.prefix === FAMILY[block.family].shortest && !filled.has(block);
+  const spare = block => !ordered.has(block.family) && block.prefix === FAMILY[block.family].shortest && !filled.has(block);
   const place = (block, synthetic) => {
     const { family, base, prefix } = block;
     const supernet = prefix < FAMILY[family].rigid && !crowded.has(block);
     put(index, `${family}/${base}/${prefix}`, { family, base, prefix, synthetic, supernet });
   };
-  const inPools = (family, size, from, occupied) => {
-    for (const candidate of POOLS[family]) {
-      const synthetic = freeSlot(from(candidate), size, candidate.last, occupied);
-      if (synthetic !== null) return { candidate, synthetic };
-    }
-    return null;
-  };
 
-  // The ends of split ranges go first: in address order, each followed by an unmapped guard,
-  // so that low stays below high and nothing derived across the two can be restored.
+  // Around the ends of a split range lies unmapped space: nothing derived across it can be restored.
   const holdsEnd = new Set(split.map(({ family, value }) => {
     let block = containing(declared, family, value);
     for (let outer = block; outer; outer = parentOf(declared, outer)) block = outer;
     return block;
   }));
-  const used = { 4: [...taken[4]], 6: [...taken[6]] };
-  const position = { 4: 0n, 6: 0n };
-  for (const block of [...holdsEnd].sort((a, b) => (a.base < b.base ? -1 : 1))) {
-    const { family, prefix } = block;
-    const size = sizeOf(family, prefix);
-    const guard = sizeOf(family, FAMILY[family].pad);
-    const slot = inPools(family, size, candidate => (position[family] > candidate.base ? position[family] : candidate.base), taken[family]);
-    if (!slot) throw refuse(block);
-    place(block, slot.synthetic);
-    position[family] = slot.synthetic + size + guard;
-    used[family].push([slot.synthetic, position[family] - 1n]);
-  }
-  const occupied = { 4: merged(used[4]), 6: merged(used[6]) };
+  const last = { 4: { end: 0n }, 6: { end: 0n } };
 
   for (const block of [...sorted.filter(block => !spare(block)), ...sorted.filter(spare)]) {
-    if (holdsEnd.has(block)) continue;
     const { family, base, prefix } = block;
     const { pad } = FAMILY[family];
     const parent = parentOf(index, block);
@@ -406,10 +398,15 @@ function allocate({ blocks, split }, taken) {
         parent.synthetic + sizeOf(family, parent.prefix) - 1n - margin, []);
       if (synthetic !== null) cursors.set(parent, synthetic + size);
     } else {
-      const slot = inPools(family, size, candidate => cursors.get(candidate) ?? candidate.base, occupied[family]);
-      if (slot) {
-        synthetic = slot.synthetic;
-        cursors.set(slot.candidate, synthetic + size);
+      const { block: previous, end } = last[family];
+      const guard = holdsEnd.has(block) || holdsEnd.has(previous) ? sizeOf(family, pad) : 0n;
+      for (const candidate of POOLS[family]) {
+        const from = cursors.get(candidate) ?? candidate.base;
+        synthetic = freeSlot(from > end + guard ? from : end + guard, size, candidate.last, taken[family]);
+        if (synthetic === null) continue;
+        cursors.set(candidate, synthetic + size);
+        if (ordered.has(family)) last[family] = { block, end: synthetic + size };
+        break;
       }
     }
     if (synthetic !== null) place(block, synthetic);
@@ -418,6 +415,7 @@ function allocate({ blocks, split }, taken) {
   return index;
 }
 
+const NAME_PLACEHOLDER_RE = /\b(?:zone|obj|intf)-\d+\b/g;
 const ADDRESS_TYPES = new Set(['public_ip', 'private_ip', 'ipv6']);
 
 /** True for a table saved by an earlier version: addresses listed, but not the blocks they moved in. */
@@ -440,11 +438,15 @@ export function hiddenTextRefusal(text, { hiddenText, sanitizationTable: table }
   const entries = table.filter(entry => entry.restore && ADDRESS_TYPES.has(entry.type));
   const count = key => entries.filter(entry => present.has(entry[key].split('/')[0])).length;
   const placeholders = count('placeholder');
-  if (placeholders === 0) return null;
-  // Old placeholders can also be real addresses, so a few of them prove nothing.
   const legacy = isLegacyTable(table);
-  if (legacy && (placeholders * 2 < entries.length || placeholders <= count('original'))) return null;
-  return `This text still holds placeholders${legacy ? ' from a project saved by an earlier version' : ''}, and their addresses would be lost. `
+  // Old placeholders can also be real addresses, and a name such as "zone-1" can be the user's
+  // own: a few of the first prove nothing, nor does the second next to the name it stands for.
+  const addressesLost = legacy
+    ? placeholders * 2 >= entries.length && placeholders > count('original')
+    : placeholders > 0;
+  const names = new Set(text.match(NAME_PLACEHOLDER_RE));
+  if (!addressesLost && !table.some(entry => entry.restore && names.has(entry.placeholder) && !text.includes(entry.original))) return null;
+  return `This text still holds placeholders${legacy ? ' from a project saved by an earlier version' : ''}, and what they stand for would be lost. `
     + 'Load the original configuration with your changes, or reload the page first if this is another configuration.';
 }
 

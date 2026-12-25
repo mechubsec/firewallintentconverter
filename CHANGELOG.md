@@ -32,8 +32,8 @@ All notable changes to this project will be documented in this file.
   new config's addresses. The output is now dropped when a config is parsed,
   changed text is sanitized, a merge slot is parsed or removed, or merge mode
   changes. Parsing or sanitizing unchanged hidden text keeps its originals.
-  Edited hidden text is refused, because its addresses would be lost: change the
-  original configuration instead.
+  Edited hidden text is refused, because the names and addresses behind its
+  placeholders would be lost: change the original configuration instead.
 - A project saved by an earlier version is recognised: exports warn that its
   addresses can be wrong and Push to device refuses. Parse the original
   configuration again; its edited hidden text is refused.
@@ -43,12 +43,13 @@ All notable changes to this project will be documented in this file.
   240.0.0.0/4 address in the source), Copy, Download, Terraform and Ansible
   still work but say which values are left, and Push to device refuses.
 - A summary shorter than /8 (IPv6 /16) written as its network address, such as
-  `0.0.0.0/1`, stays in the sanitized text, and so does an empty /8 when there
-  are more /8 networks than placeholder space. A config that cannot be
+  `0.0.0.0/1` or `10.0.0.0/7`, stays readable in the sanitized text: there is no
+  room to move it. Hidden addresses inside it no longer look as if they were. An
+  empty /8 also stays when there are more /8 networks than placeholder space. A config that cannot be
   sanitized safely is now refused with a message naming the block.
-- The ends of a range that crosses a /8 are hidden as two hosts, with unused
-  space between them: a prefix a converter derives across it is reported as
-  unrestored.
+- The ends of a range that crosses a /8 are hidden as two hosts with unused space
+  around them. What lies inside the range stays inside it; a prefix a converter
+  derives across it is reported as unrestored.
 - IPv6 addresses such as `2001:470::1:2` were not sanitized at all, and only
   the IPv4 tail of `2620:1:2::10.1.1.1` was.
 - The sanitizer no longer renames PAN-OS interface addresses as objects,

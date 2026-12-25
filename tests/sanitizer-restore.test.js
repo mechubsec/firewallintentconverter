@@ -278,6 +278,39 @@ describe('address mapping', () => {
     expect(restoreSanitized(hidden, replacements)).toEqual({ text, unresolved: [] });
   });
 
+  it('keeps what lies inside a range across a /8 inside it, and the rest outside', () => {
+    let seed = 7;
+    const random = (limit) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % limit; };
+    const host = first => `${first}.${random(3)}.${random(3)}.${1 + random(250)}`;
+    const end = first => [`${first}.0.0.0`, `${first}.255.255.255`, `${first}.1.0.0`, `${first}.0.255.255`, host(first)][random(5)];
+    const net = () => `${1 + random(14)}.${random(2)}.0.0/${16 + random(5)}`;
+    const wide = () => `${1 + random(14)}.0.0.0/${8 + random(8)}`;
+    /** First and last address of everything after the range, and which of them lie inside it. */
+    const inside = (text) => {
+      const [low, high, ...rest] = text.match(/\d+\.\d+\.\d+\.\d+(\/\d+)?/g).map((token) => {
+        const [address, prefix = 32] = token.split('/');
+        return [toNumber(address), toNumber(address) + 2 ** (32 - prefix) - 1];
+      });
+      return rest.map(edges => edges.map(value => value >= low[0] && value <= high[0]));
+    };
+    for (let run = 0; run < 600; run += 1) {
+      const others = Array.from({ length: 2 + random(8) }, () => [() => host(1 + random(14)), net, wide][random(3)]());
+      const text = `range ${end(1 + random(6))} ${end(7 + random(7))}\nset ${others.join('\nset ')}`;
+      let result;
+      try { result = replaceAddresses(text); } catch (error) { expect(error.message).toMatch(/no free placeholder range/); continue; }
+      expect(restoreSanitized(result.text, result.replacements), text).toEqual({ text, unresolved: [] });
+      expect(inside(result.text), `${text}\n${result.text}`).toEqual(inside(text));
+    }
+  });
+
+  it('still hides a list of all public networks next to a range across a /8', () => {
+    const text = 'range 1.0.0.0 9.255.255.255\nset 0.0.0.0/5\nset 8.0.0.0/7\nset 10.0.0.0/8\nset 11.0.0.0/8\nset 12.0.0.0/6\nset 172.0.0.0/12\nset 172.32.0.0/11\nset 172.64.0.0/10\nset 172.128.0.0/9\nset 173.0.0.0/8\nset 192.0.0.0/9\nset 192.128.0.0/11\nset 192.160.0.0/13\nset 192.169.0.0/16\nset 192.170.0.0/15\nset 192.172.0.0/14\nset 192.176.0.0/12\nset 192.192.0.0/10\nset 193.0.0.0/8\nset 10.1.1.1\nset 192.168.1.1';
+    const { text: hidden, replacements } = replaceAddresses(text);
+    // 192.0.0.0 is also a netmask, so it stays.
+    expect(hidden).not.toMatch(/ (?:1|9|10|11|172|173|192(?!\.0\.0\.0)|193)\./);
+    expect(restoreSanitized(hidden, replacements)).toEqual({ text, unresolved: [] });
+  });
+
   it('knows a table saved by an earlier version by its missing blocks', () => {
     expect(isLegacyTable([{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }])).toBe(true);
     expect(isLegacyTable(replaceAddresses('h 192.168.7.7').replacements)).toBe(false);

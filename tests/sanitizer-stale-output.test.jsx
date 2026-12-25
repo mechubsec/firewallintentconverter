@@ -19,7 +19,7 @@ vi.mock('../public/contexts/UIContext.jsx', async importOriginal => ({
   ...await importOriginal(), useUIContext: () => ({ state: store.state.ui, dispatch: action => store.ui.push(action) }),
 }));
 
-const { sanitizeConfig } = await import('../public/utils/engine.js');
+const { hideConfig, sanitizeConfig } = await import('../public/utils/engine.js');
 const { SAMPLE_CONFIGS } = await import('../public/components/sample-configs.jsx');
 const config = await vi.importActual('../public/contexts/ConfigContext.jsx');
 const merge = await vi.importActual('../public/contexts/MergeContext.jsx');
@@ -103,6 +103,23 @@ describe('an output is only restored with the table it was made from', () => {
     expect(store.state.config.sanitizationTable).toBe(sanitizationTable);
     expect(store.state.config.intermediateConfig).toBe(intermediateConfig);
     expect(exported()).toMatchObject({ problem: null, text: line('10.1.1.5') });
+  });
+
+  it('refuses edited hidden text that holds only name placeholders', async () => {
+    paste('set security zones security-zone branch-office host-inbound-traffic system-services ping');
+    await parse();
+    const { sanitizationTable, configText } = store.state.config;
+    expect(configText).toMatch(/zone-\d/);
+    paste(`${configText}\nset system services ssh`);
+    await parse();
+    expect(store.ui.find(action => action.field === 'error' && action.value).value).toMatch(/still holds placeholders/);
+    expect(store.state.config.sanitizationTable).toBe(sanitizationTable);
+  });
+
+  it.each(Object.keys(SAMPLE_CONFIGS))('hides the original of sample %s again without a refusal', (name) => {
+    const text = SAMPLE_CONFIGS[name].xml || SAMPLE_CONFIGS[name].config || SAMPLE_CONFIGS[name].text || SAMPLE_CONFIGS[name].content;
+    const { sanitizedText, replacements } = sanitizeConfig(text);
+    expect(hideConfig(text, { hiddenText: sanitizedText, sanitizationTable: replacements }).sanitizedText).toBe(sanitizedText);
   });
 
   it('warns and refuses push when hidden text is parsed without its table', async () => {
