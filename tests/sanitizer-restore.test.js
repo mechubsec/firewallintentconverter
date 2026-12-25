@@ -480,20 +480,14 @@ const sampleText = name => SAMPLE_CONFIGS[name].xml || SAMPLE_CONFIGS[name].conf
   || SAMPLE_CONFIGS[name].text || SAMPLE_CONFIGS[name].content;
 // These do not convert even unsanitized.
 const THROWS_RAW = ['basic', 'srx_basic', 'fortigate_basic', 'cisco_basic', 'huawei_basic', 'srx_logicalsystems'];
-// The XML builder rejects these unsanitized too.
-const THROWS_RAW_XML = ['gcp_fw_simple', 'gcp_fw_medium', 'gcp_fw_complex', 'aws_sg_medium', 'aws_sg_complex', 'azure_nsg_medium', 'azure_nsg_complex'];
 const CONVERTIBLE = Object.keys(SAMPLE_CONFIGS).filter(name => !THROWS_RAW.includes(name));
 
 it.each(THROWS_RAW)('sample %s still does not convert unsanitized', async (name) => {
   await expect(convert(sampleText(name))).rejects.toThrow();
 });
 
-it.each(THROWS_RAW_XML)('sample %s still does not build XML unsanitized', async (name) => {
-  await expect(convert(sampleText(name), 'xml')).rejects.toThrow();
-});
-
 describe.each(['set', 'xml'])('bundled samples as %s: addresses alone convert back exactly', (format) => {
-  it.each(CONVERTIBLE.filter(name => format === 'set' || !THROWS_RAW_XML.includes(name)))('%s', async (name) => {
+  it.each(CONVERTIBLE)('%s', async (name) => {
     const { text, replacements } = replaceAddresses(sampleText(name));
     const result = restoreSanitized(await convert(text, format), replacements);
     const strip = output => output.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '');

@@ -89,7 +89,7 @@ function buildServicesFromEntry(entry, serviceObjects, serviceObjectSet) {
       serviceObjects.push({
         name: svcName,
         protocol,
-        port: '',
+        port_range: '',
         source_port: '',
       });
     }
@@ -104,7 +104,7 @@ function buildServicesFromEntry(entry, serviceObjects, serviceObjectSet) {
       serviceObjects.push({
         name: svcName,
         protocol,
-        port: String(portSpec),
+        port_range: String(portSpec),
         source_port: '',
       });
     }

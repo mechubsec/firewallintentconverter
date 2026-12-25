@@ -761,17 +761,24 @@ export const WELL_KNOWN_PORTS = {
  * a predefined Junos application. Returns the Junos app name or null.
  *
  * Checks two paths:
- *   1. Name mapping via mapAppToJunos() (e.g., "ssh" → "junos-ssh")
+ *   1. Name mapping via mapAppToJunos() (e.g., "ping" → "junos-ping"), only for a
+ *      service without a port: somebody may have named tcp/2222 "ssh"
  *   2. Protocol+port reverse lookup via WELL_KNOWN_PORTS (e.g., tcp/22 → "junos-ssh")
+ *
+ * A service that limits the source port is never equivalent: the predefined
+ * applications allow every source port.
  *
  * @param {string} name - Service object name
  * @param {string} protocol - Protocol (tcp, udp, etc.)
  * @param {string} portRange - Port or port range string
+ * @param {string} [sourcePort] - Source port or range, empty for any
  * @returns {string|null} - Predefined Junos app name, or null if no match
  */
-export function isPredefEquivalent(name, protocol, portRange) {
+export function isPredefEquivalent(name, protocol, portRange, sourcePort = '') {
+  if (sourcePort) return null;
+
   // 1. Check name mapping first
-  const nameMatch = mapAppToJunos(name);
+  const nameMatch = portRange ? null : mapAppToJunos(name);
   if (nameMatch && JUNOS_PREDEFINED_APPS.has(nameMatch)) {
     return nameMatch;
   }

@@ -329,7 +329,7 @@ function buildRulesFromPermission(perm, ctx) {
     serviceObjects.push({
       name: serviceName,
       protocol,
-      port: portStr,
+      port_range: portStr,
       source_port: '',
       ...(isIcmp && fromPort >= 0 ? { icmp_type: String(fromPort) } : {}),
       ...(isIcmp && fromPort >= 0 && toPort >= 0 ? { icmp_code: String(toPort) } : {}),

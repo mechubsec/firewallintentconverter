@@ -853,8 +853,6 @@ function describeService(obj) {
     if (!has(obj['source-port'])) return { protocol, port_range: port };
     const sourcePort = normalizePort(obj['source-port']);
     if (!sourcePort) return { problem: `source port "${obj['source-port']}"` };
-    // The converter would replace the object with the predefined application and lose the source port
-    if (isPredefEquivalent(obj.name, protocol, port)) return { problem: `source port ${sourcePort}` };
     return { protocol, port_range: port, source_port: sourcePort };
   }
   if (type === 'service-icmp' || type === 'service-icmp6') {

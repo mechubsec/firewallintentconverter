@@ -72,7 +72,7 @@ describe('application any with specific services', () => {
       sourceRanges: ['10.0.0.0/8'], allowed: [{ IPProtocol: 'tcp', ports: ['22'] }],
     }])).intermediateConfig;
     expect(config.security_policies[0].applications).toEqual(['any']);
-    expectBoth(config, ['tcp-22'], 'allow-ssh');
+    expectBoth(config, ['junos-ssh'], 'allow-ssh');
   });
 });
 

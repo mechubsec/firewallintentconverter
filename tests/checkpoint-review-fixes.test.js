@@ -81,9 +81,11 @@ describe('service exactness', () => {
     expect(xml).toContain(`<destination-port>${port}</destination-port>`);
   });
 
-  it('keeps a source port on a port without a predefined application', () => {
-    const { commands } = one({ service: ['s'] }, service({ port: '8443', 'source-port': '5000' }));
+  it.each(['443', '8443'])('keeps a source port on port %s', (port) => {
+    const { commands, policies } = one({ service: ['s'] }, service({ port, 'source-port': '5000' }));
+    expect(policies[0].disabled).toBe(false);
     expect(commands.join('\n')).toContain('source-port 5000');
+    expect(commands.join('\n')).toContain(`destination-port ${port}`);
   });
 
   it.each([
@@ -108,7 +110,6 @@ describe('service exactness', () => {
   });
 
   it.each([
-    ['a source port on a well-known port', service({ port: '443', 'source-port': '5000' })],
     ['no port', service({})],
     ['a bad port', service({ port: '70000' })],
     ['a protocol signature', service({ port: '8080', 'match-by-protocol-signature': true })],

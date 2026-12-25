@@ -961,8 +961,9 @@ function buildApplicationsXml(serviceObjects, applications, serviceGroups, lines
     const protocol = app.protocol || 'tcp';
     const port = app.port_range || app.port || '';
 
-    // Check if this service maps to a predefined Junos application — skip if so
-    const predefApp = isPredefEquivalent(app.name, protocol, port);
+    // Check if this service maps to a predefined Junos application — skip if so.
+    // Rules use a custom application by its own name, so that one is always defined.
+    const predefApp = root === 'service_objects' && isPredefEquivalent(app.name, protocol, port, app.source_port);
     if (predefApp) {
       xmlPredefServiceMap.set(app.name, predefApp);
       lines.push(`    ${xmlComment(`Skipped: "${app.name}" (${protocol}/${port}) → predefined ${predefApp}`, 'service_objects')}`);
