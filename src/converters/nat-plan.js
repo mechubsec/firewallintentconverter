@@ -163,6 +163,7 @@ const oneLine = value => String(value).replace(/[\r\n]+/g, ' ');
  * - then: { kind: 'interface' } | { kind: 'off' } | { kind: 'pool', pool: { name, addresses: [{ prefix, to? }], noPortTranslation?, hostAddressBase?,
  *         blockAllocation?: { blockSize?, maximumBlocksPerHost? }, deterministic?: { hostAddress } } }
  *       | { kind: 'destination-pool', pool: { name, prefix, port } } | { kind: 'static-prefix', prefix }
+ *   (a destination rule may also be { kind: 'off' }, a translation exemption)
  * - comments are plain text; the emitters add their own comment syntax
  * - proxyArp: [{ interface, address, to? }] host addresses and ranges (/32 forms) the SRX must
  *   answer ARP for, named by the mapped interface whose connected subnet holds them
@@ -689,7 +690,8 @@ export function planNat({
           protocol: planProtocol(rule),
           destinationPort: planPort(rule),
         };
-        planned.then = resolvedDestination
+        if (rule.no_rdr) planned.then = { kind: 'off' };
+        else planned.then = resolvedDestination
           ? {
             kind: 'destination-pool',
             pool: {

@@ -342,6 +342,11 @@ function buildAddressBookXml(addressObjects, addressGroups, lines, identifierNam
         'Add an IP address or subnet to this address object'));
       continue;
     }
+    // No SRX form: comment only. Opening <address> first would leave the document unclosed.
+    if (['geography', 'dynamic', 'wildcard'].includes(obj.type)) {
+      lines.push(`      ${xmlComment(`UNSUPPORTED: ${obj.type} address "${obj.name}" (${obj.value})`, 'address_objects')}`);
+      continue;
+    }
     lines.push('      <address>');
     lines.push(`        <name>${xmlText(name)}</name>`);
 
@@ -380,11 +385,6 @@ function buildAddressBookXml(addressObjects, addressGroups, lines, identifierNam
         lines.push(`          <high>${xmlText(high)}</high>`);
         lines.push(`        </range-address>`);
         break;
-      case 'geography':
-      case 'dynamic':
-      case 'wildcard':
-        lines.push(`        ${xmlComment(`UNSUPPORTED: ${obj.type} address "${obj.name}" (${obj.value})`, 'address_objects')}`);
-        continue;
     }
 
     if (obj.description) {
@@ -656,7 +656,9 @@ function buildPoliciesXml(policies, lines, warnings, profileMaps = {}, appGroups
         `security_policies[${pIdx}].action`,
       );
       const actionElement = { permit: '<permit/>', deny: '<deny/>', reject: '<reject/>' }[action];
-      lines.push(`            ${actionElement}`);
+      // Permit only traffic that destination NAT translated (a port forward that bypasses the filter).
+      const translatedOnly = policy._drop_untranslated && action === 'permit';
+      lines.push(`            ${translatedOnly ? '<permit><destination-address><drop-untranslated/></destination-address></permit>' : actionElement}`);
       if (policy.log_start || policy.log_end) {
         lines.push('            <log>');
         if (policy.log_start) lines.push('              <session-init/>');
@@ -868,7 +870,9 @@ function buildNatXml(config, lines, warnings, identifierNames, interfaceMappings
         if (rule.match.protocol) lines.push(`              <protocol>${xmlText(rule.match.protocol)}</protocol>`);
         lines.push('            </dest-nat-rule-match>');
         lines.push('            <then>');
-        if (rule.then) {
+        if (rule.then?.kind === 'off') {
+          lines.push('              <destination-nat><off/></destination-nat>');
+        } else if (rule.then) {
           lines.push(`              <destination-nat><pool><pool-name>${xmlText(rule.then.pool.name)}</pool-name></pool></destination-nat>`);
         }
         lines.push('            </then>');

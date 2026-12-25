@@ -1669,6 +1669,7 @@ function emitPolicyBody(commands, policyPath, policyName, ctx) {
 
   const srxAction = mapAction(policy.action);
   commands.push(`set ${policyPath} then ${srxAction}`);
+  if (policy._drop_untranslated && srxAction === 'permit') commands.push(`set ${policyPath} then permit destination-address drop-untranslated`);
 
   if (policy.log_start) commands.push(`set ${policyPath} then log session-init`);
   if (policy.log_end) commands.push(`set ${policyPath} then log session-close`);
@@ -2324,7 +2325,9 @@ function convertNatRules(
       commands.push(...matchLines(rulePath, 'destination-address', rule.match.destination));
       if (rule.match.destinationPort) commands.push(`set ${rulePath} match destination-port ${portText(rule.match.destinationPort)}`);
       if (rule.match.protocol) commands.push(`set ${rulePath} match protocol ${rule.match.protocol}`);
-      if (rule.then) {
+      if (rule.then?.kind === 'off') {
+        commands.push(`set ${rulePath} then destination-nat off`);
+      } else if (rule.then) {
         const { pool } = rule.then;
         commands.push(`set security nat destination pool ${pool.name} address ${pool.prefix}`);
         if (pool.port) commands.push(`set security nat destination pool ${pool.name} address port ${pool.port}`);

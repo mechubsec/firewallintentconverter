@@ -161,8 +161,8 @@ export function findPolicyReferenceIssues(config) {
     for (const addr of allAddresses) {
       if (!addr || typeof addr !== 'string') continue;
 
-      // Defined if: 'any', literal IP, or in addressNames
-      if (addr === 'any') continue;
+      // Defined if: 'any' (or a Junos family wildcard), literal IP, or in addressNames
+      if (addr === 'any' || addr === 'any-ipv4' || addr === 'any-ipv6') continue;
       if (isLiteralAddress(addr)) continue;
       if (addressNames.has(addr)) continue;
 
