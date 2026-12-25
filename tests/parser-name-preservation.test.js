@@ -65,19 +65,8 @@ it('keeps Check Point DNS-domain references aligned with their definition', () =
     src_addresses: ['Example.COM'],
     dst_addresses: ['Example.COM'],
   });
-  expect(config.nat_rules[0]).toMatchObject({
-    name: 'DNS Original @ HQ',
-    src_addresses: ['Example.COM'],
-    dst_addresses: ['Example.COM'],
-  });
-  expect(config.nat_rules[1]).toMatchObject({
-    name: 'DNS Translated @ HQ',
-    translated_src: {
-      address: 'Example.COM',
-      addresses: ['Example.COM'],
-    },
-    translated_dst: 'Example.COM',
-  });
+  // Junos NAT cannot match or translate to a name, so these rules are left out
+  expect(config.nat_rules).toEqual([]);
 });
 
 it('preserves SonicWall object and rule spelling', () => {

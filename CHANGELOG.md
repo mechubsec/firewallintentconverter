@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+The SonicWall importer is built from public documentation and synthetic data
+and is untested against a real SonicWall export. Review its output; the list
+below covers the cases that are tested, not every SonicOS setting.
+
+The Check Point importer was built from public documentation and synthetic data
+and is untested against a real export.
+
 ### Added
 - OPNsense `config.xml` as a source (interfaces, aliases, services, filter
   rules, NAT, static routes). Built from OPNsense source and synthetic data;
@@ -17,8 +24,69 @@ All notable changes to this project will be documented in this file.
   wildcard object.
 - `any-ipv4` and `any-ipv6` policy addresses are no longer reported as
   undefined references.
+- SonicWall: reads the SonicOS API's `ipv4`/`ipv6`-wrapped JSON and the CLI
+  guide's grammar, including block-form objects.
+- SonicWall: route object references, interface-address NAT, prototype-like
+  service names, unreadable entries and duplicate rule names no longer abort
+  conversion.
+- SonicWall: the built-in sample's NAT policies now match its LAN subnet and
+  WAN interface address instead of `0.0.0.0/0`.
+- SonicWall: input with no rules warns, including a `.exp` export; CLI and IPv6
+  route policies that are not converted are reported.
+- Check Point automatic NAT defined only on objects was lost, and automatic hide
+  rows naming the object itself ignored its hide address.
+- Automatic hide NAT on a network or range now exempts traffic inside it.
+- Check Point no-NAT rules became interface NAT.
+- Duplicate Check Point rule names aborted the conversion.
+- Port ranges written as `>1024` or `<1024` and ICMP type/code services aborted
+  the conversion.
+- Self-referencing or very deep inline layers, a null access layer, a network
+  without a mask and a gateway topology named `constructor` crashed the parser.
+- Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
+  placeholder.
 
 ### Security
+- SonicWall access rules are deactivated, with a warning, when they use
+  included or excluded users, Geo-IP, country, Botnet, SaaS or IOC filters, a
+  source port, a schedule, a missing or incomplete address or service (MAC and
+  wildcard FQDN objects among them), an unrecognised or unreadable setting, or
+  an address family Junos would not keep apart.
+- `enable: false` (boolean or string) rules are no longer emitted as active.
+- A SonicWall allow with a manual priority is deactivated when its zone pair also
+  has an automatic-priority deny, because the export does not give their order. A
+  deny of everything does not count: SonicOS places it last.
+- A custom service or group named like a Junos predefined application is
+  renamed `<name>-custom` so its own ports are kept, unless its protocol and
+  port are that application's.
+- Malformed subnet masks and port definitions are rejected instead of becoming
+  `/0` or "any port"; bare route destinations are `/32` or `/128`.
+- NAT: source, destination and service matches are read; inbound and outbound
+  interfaces become their zones; no-translation policies become
+  `source-nat off`. A policy that is disabled, names one interface of a zone
+  that holds several, or whose zone, addresses, service or egress interface
+  cannot be established, is omitted with a warning.
+  A later NAT policy may then translate the traffic it covered.
+- Check Point access rules are deactivated with a warning, instead of converted
+  wider, when they use: a VPN community, content, time object, install-on,
+  access role, negated service or negated Any, Internet, group-with-exclusion,
+  an unsupported, unresolved or unnamed object, an address object without an
+  address, an empty group or cell, a missing or self-referencing inline layer,
+  or a service that cannot be matched exactly (no or invalid port, source port
+  on a predefined application's port, protocol signature, match expression,
+  ICMPv6 type or code, unsupported service type).
+- Allows that depend on other ordered layers, or on rules missing from a partial
+  export, are deactivated.
+- The implicit drop of a Check Point inline layer is now emitted. A layer whose
+  implicit action is accept emits no rule and gets a warning.
+- A Check Point service object is no longer replaced by a predefined application
+  because of its name alone, and a bare (non-list) cell is no longer read as any.
+- Check Point NAT is left out with a warning when it is installed only on
+  specific gateways, is negated, restricts the service (outside static rows),
+  restricts the source of destination NAT, uses an FQDN object, hides behind an
+  unknown address, or matches objects that cannot be converted. A later NAT
+  rule may then translate that traffic.
+- A Check Point NAT rule translating an object to itself is an exemption
+  (`source-nat off`), not interface NAT.
 - A rule with both an application and the FortiGate service `ALL` converted to
   an active permit for application any. The application is now kept, and the
   rule is deactivated when the application has no Junos equivalent. Re-export
