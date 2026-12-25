@@ -449,3 +449,86 @@ describe('review: safeguards', () => {
     expect(XMLValidator.validate(xmlOutput(result))).toBe(true);
   });
 });
+
+describe('review: NAT order and silent drops', () => {
+  const groups = '<ifgroups><ifgroupentry><ifname>inside</ifname><members>lan opt1</members></ifgroupentry></ifgroups>';
+  const forward = (descr, fields = {}) => {
+    const { interfaces = 'wan', source = '<any/>', destination = '203.0.113.9', port = 80, target = '192.0.2.5', extra = '' } = fields;
+    return `<rule><interface>${interfaces}</interface><protocol>tcp</protocol><source>${source}</source><destination><address>${destination}</address><port>${port}</port></destination>`
+      + `${target ? `<target>${target}</target><local-port>${port}</local-port>` : ''}${extra}<descr>${descr}</descr></rule>`;
+  };
+  const from = '<address>198.51.100.77</address>';
+
+  it('deactivates a pass permit that would also admit traffic of another forward to the same server', () => {
+    const result = parse({ nat: forward('open', { destination: '203.0.113.10' }) + forward('limited', { destination: '203.0.113.11', source: from, extra: '<pass>pass</pass>' }) });
+    expect(policy(result, 'limited').disabled).toBe(true);
+    expect(warningsFor(result, 'limited')).toMatch(/"open"/);
+  });
+
+  it.each([
+    ['another server', { target: '192.0.2.6' }],
+    ['another port', { port: 443 }],
+    ['a zone the permit does not cover', { interfaces: 'lan' }],
+    ['a pass forward that already admits the same source', { extra: '<pass>pass</pass>' }],
+  ])('keeps a pass permit beside a forward to %s', (_, other) => {
+    const result = parse({ nat: forward('other', { destination: '203.0.113.10', ...other }) + forward('limited', { source: from, extra: '<pass>pass</pass>' }) });
+    expect(policy(result, 'limited').disabled).toBe(false);
+  });
+
+  it('deactivates a pass permit whose server also has one-to-one NAT', () => {
+    const result = parse({
+      nat: forward('limited', { source: from, extra: '<pass>pass</pass>' }),
+      mvcNat: '<onetoone><rule><interface>wan</interface><external>203.0.113.50</external><source_net>192.0.2.5</source_net><destination_net>any</destination_net><description>pair</description></rule></onetoone>',
+    });
+    expect(policy(result, 'limited').disabled).toBe(true);
+  });
+
+  it('applies an exemption on an interface group to later forwards on its members', () => {
+    const result = parse({
+      extra: groups,
+      nat: forward('exempt', { interfaces: 'inside', target: '', extra: '<nordr>1</nordr>' }) + forward('redirect', { interfaces: 'lan', destination: '203.0.113.8' }),
+    });
+    const [exempt, redirect] = result.intermediateConfig.nat_rules;
+    expect(exempt).toMatchObject({ no_rdr: true, src_zones: ['lan', 'opt1'] });
+    expect(redirect.name).toBe('redirect');
+  });
+
+  it('drops later forwards on every member when a group exemption cannot be converted', () => {
+    const result = parse({
+      extra: groups,
+      nat: forward('exempt', { interfaces: 'inside', target: '', source: '<any/>', extra: '<nordr>1</nordr><tagged>x</tagged>' })
+        + forward('redirect', { interfaces: 'opt1', destination: '203.0.113.8' }),
+    });
+    expect(result.intermediateConfig.nat_rules.filter((item) => item.type === 'destination')).toEqual([]);
+    expect(warningsFor(result, 'redirect')).toMatch(/exemption/);
+  });
+
+  it('converts a forward on a group and an interface for all of them, naming what it cannot', () => {
+    const result = parse({ extra: groups, nat: forward('both', { interfaces: 'inside,wan' }) + forward('vpn', { interfaces: 'wan,openvpn', destination: '203.0.113.8' }) });
+    expect(result.intermediateConfig.nat_rules[0].src_zones).toEqual(['lan', 'opt1', 'wan']);
+    expect(warningsFor(result, 'vpn')).toMatch(/openvpn/);
+  });
+
+  it('says that a disabled outbound pass rule is left out', () => {
+    const result = parse({ mvc: rule('out-off', { direction: 'out', enabled: 0 }) });
+    expect(warningsFor(result, 'out-off')).toMatch(/disabled/);
+  });
+
+  it('says when automatic outbound NAT finds no static inside network', () => {
+    const interfaces = '<interfaces><wan><enable>1</enable><if>vtnet0</if><ipaddr>dhcp</ipaddr></wan></interfaces>';
+    expect(messages(parse({ interfaces }))).toMatch(/Automatic outbound NAT was not converted/);
+  });
+
+  it('says that an IPv6 default gateway is not converted', () => {
+    const extra = '<OPNsense><Gateways><gateway_item><name>V6GW</name><gateway>2001:db8::1</gateway><interface>wan</interface><defaultgw>1</defaultgw></gateway_item></Gateways></OPNsense>';
+    const text = xml().replace('<OPNsense>', extra.replace('</OPNsense>', ''));
+    expect(messages(parseOpnsenseConfig(text))).toMatch(/V6GW.*not converted/);
+  });
+
+  it('keeps one-to-one rules in sequence order, on wan by default', () => {
+    const one = (description, sequence, external, inside) => `<rule><sequence>${sequence}</sequence><external>${external}</external><type>nat</type><source_net>${inside}</source_net><destination_net>any</destination_net><description>${description}</description></rule>`;
+    const result = parse({ mvcNat: `<onetoone>${one('second', 20, '203.0.113.21', '192.0.2.6')}${one('first', 10, '203.0.113.20', '192.0.2.5')}</onetoone>` });
+    const rules = result.intermediateConfig.nat_rules.filter((item) => item.translated_src?.type === 'static');
+    expect(rules.map((item) => [item.name, item.dst_zones])).toEqual([['first', ['wan']], ['second', ['wan']]]);
+  });
+});

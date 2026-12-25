@@ -583,7 +583,7 @@ function buildPolicy(context, rule) {
       log_end: false,
       description: rule.description,
       tags,
-      disabled: rule.disabled,
+      disabled: Boolean(rule.disabled),
       schedule: '',
       _implicit: Boolean(rule.implicit),
     },
@@ -655,9 +655,9 @@ function buildPolicies(context, rules) {
     if (rule.direction === 'in') continue;
     if (policy.action === 'allow') {
       // An outbound pass is not a permit: traffic still has to pass inbound.
-      if (!rule.disabled) {
-        context.warn(`security_policies/${policy.name}`, `Outbound pass rule "${policy.name}" is not in the policy list; an outbound pass does not permit traffic by itself.`);
-      }
+      context.warn(`security_policies/${policy.name}`, rule.disabled
+        ? `Outbound pass rule "${policy.name}" is disabled in the source and was left out.`
+        : `Outbound pass rule "${policy.name}" is not in the policy list; an outbound pass does not permit traffic by itself.`);
       continue;
     }
     const converted = finishPolicy(context, entry,
@@ -725,8 +725,16 @@ function natAddresses(context, values, family, exemption = false) {
   return names.some((name) => context.objects.get(name)?.type === 'fqdn') ? null : unique(names);
 }
 
-function enabledZones(context, interfaces) {
-  return interfaces.filter((name) => context.interfaces.get(name)?.enabled);
+/** Interface list of a NAT rule -> zones pf loads it on; groups are expanded, `skipped` names the rest. */
+function natInterfaces(context, interfaces) {
+  const members = unique(interfaces.flatMap((name) => context.groups.get(name)?.members || [name]));
+  const enabled = (name) => context.interfaces.get(name)?.enabled;
+  return { zones: members.filter(enabled), skipped: members.filter((name) => !enabled(name)), members };
+}
+
+function warnSkippedInterfaces(context, element, label, { zones, skipped }) {
+  if (zones.length === 0 || skipped.length === 0) return;
+  context.warn(element, `${label} is not converted for interface(s) ${skipped.join(', ')}: disabled, unknown or a built-in group.`);
 }
 
 /**
@@ -737,6 +745,7 @@ function enabledZones(context, interfaces) {
 function parsePortForwards(root, context, filterRules) {
   const natRules = [];
   const topAllows = [];
+  const translations = [];
   const blocked = new Set();
   const forwards = nodes(root.nat?.rule)
     .map((node, index) => ({ node, index, sequence: Number(text(node.sequence)) || index + 1 }))
@@ -750,7 +759,8 @@ function parsePortForwards(root, context, filterRules) {
     }
     const nordr = flag(node, 'nordr');
     const interfaces = list(node.interface);
-    const zones = enabledZones(context, interfaces);
+    const bound = natInterfaces(context, interfaces);
+    const { zones, members } = bound;
     const family = text(node.ipprotocol) || 'inet46';
     const source = legacyEndpoint(node.source);
     const destination = legacyEndpoint(node.destination);
@@ -780,15 +790,16 @@ function parsePortForwards(root, context, filterRules) {
       problems.push('port range translation');
     }
     if (nordr && sources && destinations && narrowsExemption(context, sources, destinations, true)) problems.push('its address list is too large to exempt exactly');
-    const shadowed = !nordr && interfaces.some((iface) => blocked.has(iface));
+    const shadowed = !nordr && members.some((iface) => blocked.has(iface));
     if (shadowed) problems.push('an earlier NAT exemption on its interface could not be converted');
 
     const passOption = text(node.pass);
     const usable = problems.length === 0;
     if (!usable) {
       context.warn(`nat_rules/${name}`, `Port forward "${name}" was not converted: ${problems.join('; ')}.`, 'Build this destination NAT rule by hand.');
-      if (nordr) interfaces.forEach((iface) => blocked.add(iface));
+      if (nordr) members.forEach((iface) => blocked.add(iface));
     }
+    warnSkippedInterfaces(context, `nat_rules/${name}`, `Port forward "${name}"`, bound);
 
     const protocols = protocol === 'tcp/udp' ? ['tcp', 'udp'] : [protocol === 'any' ? '' : protocol];
     if (usable) {
@@ -813,6 +824,18 @@ function parsePortForwards(root, context, filterRules) {
       }
     }
 
+    const translation = !nordr && targets ? {
+      name,
+      index,
+      zones,
+      sources: source.not ? [] : source.values,
+      targets,
+      ports: keepsPort ? ports : localPorts,
+      protocols: ['tcp', 'udp'].includes(protocol) ? [protocol] : ['tcp', 'udp'],
+      pass: passOption === 'pass' && usable,
+    } : null;
+    if (translation) translations.push(translation);
+
     if (nordr || !['pass', 'rule'].includes(passOption)) continue;
     // The filter sees the address and port after translation, as the SRX does.
     const rule = {
@@ -829,10 +852,52 @@ function parsePortForwards(root, context, filterRules) {
       destination: { values: [targetValue], not: false, port: keepsPort ? destination.port : localPort },
       conditions: usable ? [] : [`its port forward was not converted (${problems.join('; ')})`],
       dropUntranslated: passOption === 'pass',
+      translation,
     };
     (passOption === 'pass' ? topAllows : filterRules).push(rule);
   }
-  return { natRules, topAllows };
+  return { natRules, topAllows, translations };
+}
+
+/** True when an address object name covers another one's address (both static). */
+function addressesOverlap(context, left, right) {
+  const [first, second] = [left, right].map((name) => context.objects.get(name)?.value.split('/'));
+  if (!first || !second) return false;
+  const bits = Math.min(Number(first[1]), Number(second[1]));
+  return networkOf(first[0], String(bits)) === networkOf(second[0], String(bits));
+}
+
+function portsOverlap(left, right) {
+  const bounds = (range) => (range ? range.split('-').map(Number) : [1, 65535]);
+  return (left || [null]).some((one) => (right || [null]).some((other) => {
+    const [low, high = low] = bounds(one);
+    const [otherLow, otherHigh = otherLow] = bounds(other);
+    return low <= otherHigh && otherLow <= high;
+  }));
+}
+
+/**
+ * The SRX permit of a "pass" forward matches the translated address, so it also
+ * admits its source through any other NAT rule that reaches the same service.
+ */
+function deactivateSharedPassPermits(context, forwards, oneToOne) {
+  for (const rule of forwards.topAllows) {
+    const own = rule.translation;
+    if (!own) continue;
+    const sameServer = (name) => own.targets.some((target) => addressesOverlap(context, name, target));
+    const sharedForwards = forwards.translations.filter((other) => other.index !== own.index
+      && other.zones.some((zone) => own.zones.includes(zone))
+      && other.targets.some(sameServer)
+      && portsOverlap(own.ports, other.ports)
+      && other.protocols.some((protocol) => own.protocols.includes(protocol))
+      // A pass forward that already admits this source on these zones adds nothing.
+      && !(other.pass && own.zones.every((zone) => other.zones.includes(zone))
+        && (other.sources.includes('any') || own.sources.every((source) => other.sources.includes(source)))));
+    const pairs = oneToOne.filter((nat) => nat.type === 'static' && nat.src_zones.some((zone) => own.zones.includes(zone))
+      && sameServer(nat.translated_src.address));
+    const names = [...sharedForwards, ...pairs].map((other) => `"${other.name}"`);
+    if (names.length > 0) rule.conditions.push(`NAT rule(s) ${unique(names).join(', ')} translate to the same server and port, and the SRX policy cannot tell them apart`);
+  }
 }
 
 /** Interfaces on which pf translates the source of outbound traffic, and the rules that do it. */
@@ -869,7 +934,8 @@ function parseOutboundNat(root, context) {
         : `Manual NAT rule "${name}" is inactive in outbound mode ${mode} and was left out.`);
       continue;
     }
-    const zones = enabledZones(context, list(node.interface));
+    const bound = natInterfaces(context, list(node.interface));
+    const { zones } = bound;
     const family = text(node.ipprotocol) || 'inet';
     const noNat = flag(node, 'nonat');
     const sources = natAddresses(context, source.values, family, noNat);
@@ -898,6 +964,7 @@ function parseOutboundNat(root, context) {
       if (noNat) exemptionLost = true;
       continue;
     }
+    warnSkippedInterfaces(context, element, `Outbound NAT rule "${name}"`, bound);
     if (flag(node, 'staticnatport')) context.warn(element, `Outbound NAT rule "${name}" keeps the source port; the SRX rule translates it.`);
     natRules.push({
       name,
@@ -924,7 +991,13 @@ function parseOutboundNat(root, context) {
   const inside = [...context.interfaces].filter(([, iface]) => iface.enabled && !iface.hasGateway);
   const networks = natAddresses(context, inside.filter(([, iface]) => iface.ip && !iface.dynamic).map(([key]) => key), 'inet');
   const outside = [...context.interfaces].filter(([, iface]) => iface.enabled && iface.hasGateway);
-  if (!networks || networks.includes('any')) return natRules;
+  if (!networks || networks.includes('any') || outside.length === 0) {
+    context.warn('nat_rules/automatic', 'Automatic outbound NAT was not converted: it needs an interface with a gateway and one without a gateway that has a static IPv4 address.',
+      'Build the source NAT rules by hand.');
+    return natRules;
+  }
+  const unaddressed = inside.filter(([, iface]) => !iface.ip || iface.dynamic).map(([key]) => key);
+  if (unaddressed.length > 0) context.warn('nat_rules/automatic', `Automatic outbound NAT leaves out ${unaddressed.join(', ')}: no static IPv4 address.`);
   for (const [key] of outside) {
     // Junos takes at most eight source addresses per NAT rule.
     for (let start = 0; start < networks.length; start += 8) {
@@ -942,22 +1015,23 @@ function parseOutboundNat(root, context) {
       });
     }
   }
-  if (outside.length > 0) {
-    context.warn('nat_rules/automatic', 'Automatic outbound NAT is derived from the static interface networks; VPN pools and static-port IKE are not converted.');
-  }
+  context.warn('nat_rules/automatic', 'Automatic outbound NAT is derived from the static interface networks; VPN pools and static-port IKE are not converted.');
   return natRules;
 }
 
 function parseOneToOne(root, context) {
   const natRules = [];
-  for (const [index, node] of nodes(root.OPNsense?.Firewall?.Filter?.onetoone?.rule).entries()) {
+  const sequenceOf = (node) => Number(text(node.sequence)) || 0;
+  const ordered = nodes(root.OPNsense?.Firewall?.Filter?.onetoone?.rule).sort((left, right) => sequenceOf(left) - sequenceOf(right));
+  for (const [index, node] of ordered.entries()) {
     const name = oneLine(node.description) || `one-to-one-${index + 1}`;
     const element = `nat_rules/${name}`;
     if (text(node.enabled) === '0') {
       context.warn(element, `One-to-one NAT rule "${name}" is disabled in the source and was left out.`);
       continue;
     }
-    const zones = enabledZones(context, list(node.interface) || ['wan']);
+    const bound = natInterfaces(context, text(node.interface) ? list(node.interface) : ['wan']);
+    const { zones } = bound;
     const external = text(node.external);
     const inside = natAddresses(context, list(node.source_net), 'inet46');
     const destinations = natAddresses(context, list(node.destination_net), 'inet46');
@@ -966,6 +1040,7 @@ function parseOneToOne(root, context) {
       context.warn(element, `One-to-one NAT rule "${name}" was not converted: it needs an enabled interface and plain static addresses.`, 'Build this NAT rule by hand.');
       continue;
     }
+    warnSkippedInterfaces(context, element, `One-to-one NAT rule "${name}"`, bound);
     addLiteral(context, external, external, false);
     const fields = buildStaticNatFields({
       name,
@@ -1023,6 +1098,9 @@ function parseStaticRoutes(root, context) {
   if (fallback && !routes.some((route) => route.destination === '0.0.0.0/0')) {
     add('0.0.0.0/0', fallback.address, 'ip-address', `Default gateway ${oneLine(fallback.name)}`);
     context.warn('static_routes/default', `Default route derived from gateway ${oneLine(fallback.name)}.`);
+  }
+  for (const item of context.gateways.filter((gateway) => gateway.isDefault && !gateway.disabled && !IPV4.test(gateway.address))) {
+    context.warn('static_routes/default', `Default gateway ${oneLine(item.name)} was not converted: it has no static IPv4 address.`, 'Add the default route by hand.');
   }
   return routes;
 }
@@ -1090,6 +1168,7 @@ export function parseOpnsenseConfig(configText) {
     [...(rule.type === 'source' ? rule.dst_zones : rule.src_zones)].forEach((zone) => context.natZones.add(zone));
   }
 
+  deactivateSharedPassPermits(context, forwards, oneToOne);
   const automatic = automaticRules(root, context);
   const filtered = buildPolicies(context, [...automatic, ...filterRules]);
   // "pass" port forwards skip the inbound rules; an outbound block still applies, so it stays above them.
