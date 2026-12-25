@@ -2636,7 +2636,7 @@ function parseSrxSyslogConfig(tree, warnings) {
         port,
         transport,
         facilities,
-        source_address: hostConfig['source-address'] || '',
+        source_address: extractStringValue(hostConfig['source-address']),
         structured_data: !!hostConfig['structured-data'],
       });
     }
@@ -2917,13 +2917,13 @@ function parseSrxDhcpConfig(tree, warnings) {
   if (pools && typeof pools === 'object') {
     for (const [poolName, poolConfig] of Object.entries(pools)) {
       if (typeof poolConfig !== 'object') continue;
-      const network = poolConfig.family?.inet?.network || '';
+      const network = extractStringValue(poolConfig.family?.inet?.network);
       const ranges = [];
       const rangeSection = poolConfig.family?.inet?.range;
       if (rangeSection && typeof rangeSection === 'object') {
         for (const [rangeName, rangeConfig] of Object.entries(rangeSection)) {
           if (typeof rangeConfig !== 'object') continue;
-          ranges.push({ name: rangeName, low: rangeConfig.low || '', high: rangeConfig.high || '' });
+          ranges.push({ name: rangeName, low: extractStringValue(rangeConfig.low), high: extractStringValue(rangeConfig.high) });
         }
       }
       const dns = [];
@@ -2932,7 +2932,7 @@ function parseSrxDhcpConfig(tree, warnings) {
         if (typeof dnsSection === 'string') dns.push(dnsSection);
         else if (typeof dnsSection === 'object') dns.push(...Object.keys(dnsSection));
       }
-      const router = poolConfig.family?.inet?.['dhcp-attributes']?.router || '';
+      const router = extractStringValue(poolConfig.family?.inet?.['dhcp-attributes']?.router);
 
       dhcpConfigs.push({
         type: 'pool',
@@ -2972,8 +2972,8 @@ function parseSrxQosConfig(tree, warnings) {
       for (const [name, config] of Object.entries(classSection)) {
         classMap[name] = {
           name,
-          queue: typeof config === 'object' ? (config['queue-num'] || '') : config,
-          priority: typeof config === 'object' ? (config.priority || '') : '',
+          queue: typeof config === 'object' ? extractStringValue(config['queue-num']) : config,
+          priority: typeof config === 'object' ? extractStringValue(config.priority) : '',
         };
       }
     }

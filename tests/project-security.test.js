@@ -384,7 +384,7 @@ describe('project security boundary', () => {
 
   it.each([
     ['null root', null],
-    ['undefined value', { value: undefined }],
+    ['undefined list item', { value: [undefined] }],
     ['function value', { value: () => {} }],
     ['symbol value', { value: Symbol('unsafe') }],
     ['bigint value', { value: 1n }],
@@ -402,6 +402,20 @@ describe('project security boundary', () => {
       'unsafe_state',
       'Project state contains an unsupported value.',
     );
+  });
+
+  it('accepts a value that is used twice and leaves out undefined fields', () => {
+    const stats = { rules: 1 };
+    const expected = { parseStats: { rules: 1 }, intermediateConfig: { metadata: { rules: 1 }, nat_rules: [{ name: 'n' }] } };
+    const state = { parseStats: stats, intermediateConfig: { metadata: stats, nat_rules: [{ name: 'n', match_port: undefined }] } };
+    expect(JSON.parse(boundedProjectStringify(state))).toEqual(expected);
+    expect(prepareUnsanitizedProjectState(state).state).toStrictEqual(expected);
+  });
+
+  it('still counts a value every time it is used', () => {
+    let nested = [];
+    for (let level = 0; level < 30; level += 1) nested = [nested, nested];
+    expectSecurityError(() => boundedProjectStringify({ nested }), 'unsafe_state', 'Project state contains an unsupported value.');
   });
 
   it('rejects cycles', () => {

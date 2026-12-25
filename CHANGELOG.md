@@ -20,6 +20,11 @@ and is untested against a real export.
   rule names, and removes all other descriptions.
 
 ### Fixed
+- Saving a project after a parse failed for every vendor with "Project state
+  contains an unsupported value." A sanitized export is still refused when an
+  original value remains in the project; use the encrypted export then.
+- SRX configs with a DHCP pool or a syslog `source-address` could not be
+  converted.
 - XML output was malformed when the address book held a dynamic, geography or
   wildcard object.
 - `any-ipv4` and `any-ipv6` policy addresses are no longer reported as
