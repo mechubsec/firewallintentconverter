@@ -905,11 +905,12 @@ function incompleteGroups(groups, isComplete) {
 }
 
 /**
- * Returns a test for "this address list can match the given family". "any" and
- * FQDNs match both; a group matches whatever any of its members does.
+ * Returns a test for "this address list can match the given family". "any"
+ * matches both, FQDNs only when asked; a group matches whatever a member does.
  */
-function familyMatcher(addressObjects, addressGroups, family) {
-  const matching = addressObjects.filter(obj => obj.type === 'fqdn' || obj.ip_version === family).map(obj => obj.name);
+function familyMatcher(addressObjects, addressGroups, family, withFqdn) {
+  const matching = addressObjects.filter(obj => (withFqdn && obj.type === 'fqdn') || obj.ip_version === family)
+    .map(obj => obj.name);
   const names = spreadToGroups(new Set(matching), groupsByMember(addressGroups));
   return addresses => addresses.some(name => name === 'any' || names.has(name));
 }
@@ -981,8 +982,9 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
   const knownAddress = name => name === 'any' || addresses.has(name)
     || (addressGroupNames.has(name) && !badAddressGroups.has(name));
   const matchesFamily = {
-    v4: familyMatcher(addressObjects, addressGroups, 'v4'),
-    v6: familyMatcher(addressObjects, addressGroups, 'v6'),
+    // An IPv6 rule to an FQDN would also resolve A records; an IPv4 rule to one is the normal case.
+    v4: familyMatcher(addressObjects, addressGroups, 'v4', true),
+    v6: familyMatcher(addressObjects, addressGroups, 'v6', false),
   };
 
   const services = new Set(serviceObjects.map(service => service.name));

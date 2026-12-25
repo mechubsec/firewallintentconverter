@@ -41,3 +41,25 @@ describe('long group chains', () => {
     expect(result.intermediateConfig.security_policies[0].disabled).toBe(true);
   });
 });
+
+describe('FQDN objects and missing zones', () => {
+  const parse = access_rules => parseSonicWallConfig(JSON.stringify({
+    address_objects: [{ fqdn: { name: 'site', domain: 'www.example.com' } }, { fqdn: { name: 'wild', domain: '*.example.com' } }],
+    access_rules,
+  })).intermediateConfig.security_policies;
+
+  it('keeps an IPv4 rule to an FQDN active, but not an IPv6 one with any source', () => {
+    const policies = parse([{ ipv4: rule('v4', any, { address: { name: 'site' } }) }, { ipv6: rule('v6', any, { address: { name: 'site' } }) }]);
+    expect(policies.map(p => p.disabled)).toEqual([false, true]);
+  });
+
+  it('deactivates a wildcard FQDN for that reason alone', () => {
+    const [policy] = parse([rule('w', any, { address: { name: 'wild' } })]);
+    expect(policy._sonicwall.unexpressed).toEqual(['address "wild" (missing or incomplete)']);
+  });
+
+  it('deactivates a rule with no from or to zone', () => {
+    const policies = parse([{ name: 'nf', to: 'WAN', action: 'allow' }, { name: 'nt', from: 'LAN', action: 'allow' }]);
+    expect(policies.map(p => p.disabled)).toEqual([true, true]);
+  });
+});

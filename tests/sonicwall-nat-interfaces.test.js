@@ -104,3 +104,29 @@ describe('safeguards', () => {
     expect(parse([]).intermediateConfig.address_groups[0].members).toEqual(['w']);
   });
 });
+
+describe('more safeguards', () => {
+  const omitted = (rule, extra) => {
+    const result = parse([rule], extra);
+    expect(result.intermediateConfig.nat_rules).toEqual([]);
+    expect(messages(result)).toContain('"n" not converted');
+  };
+
+  it('omits a policy whose source is a list', () => {
+    omitted(nat('n', { source: [{ name: 'w' }], translated_source: { name: 'p' } }));
+  });
+
+  it('omits a policy on an unknown outbound interface', () => {
+    omitted(nat('n', { outbound: 'X9', translated_source: { name: 'p' } }));
+  });
+
+  it('cannot prove the egress when the zone holds several interfaces', () => {
+    omitted(nat('n', { outbound: 'X2', translated_source: { name: 'X1 IP' } }),
+      { interfaces: [iface('X1', 'WAN'), iface('X2', 'WAN')] });
+  });
+
+  it('does not use a built-in for a custom service it could not read', () => {
+    omitted(nat('n', { destination: { name: 'p' }, translated_destination: { name: 'w' }, service: { name: 'SSH' } }),
+      { service_objects: [{ name: 'SSH', tcp: {} }] });
+  });
+});
