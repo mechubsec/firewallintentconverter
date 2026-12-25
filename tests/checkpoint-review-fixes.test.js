@@ -65,3 +65,62 @@ describe('cells that are not arrays or are empty', () => {
     expect(one({ source: [] }).policies[0].disabled).toBe(true);
   });
 });
+
+describe('service exactness', () => {
+  const service = (fields) => [{ uid: 's', type: 'service-tcp', name: 'svc', ...fields }];
+
+  it.each([
+    ['HTTPS', '8443', 'junos-https'],
+    ['ssh', '2222', 'junos-ssh'],
+  ])('a defined object named %s on port %s is not the predefined application', (name, port, predefined) => {
+    const { policies, commands, xml } = one({ service: ['s'] }, service({ name, port }));
+    expect(policies[0].disabled).toBe(false);
+    expect(commands).not.toContain(`set security policies global policy r match application ${predefined}`);
+    expect(commands.join('\n')).toContain(`destination-port ${port}`);
+    expect(xml).not.toContain(`<application>${predefined}</application>`);
+    expect(xml).toContain(`<destination-port>${port}</destination-port>`);
+  });
+
+  it('keeps a source port on a port without a predefined application', () => {
+    const { commands } = one({ service: ['s'] }, service({ port: '8443', 'source-port': '5000' }));
+    expect(commands.join('\n')).toContain('source-port 5000');
+  });
+
+  it.each([
+    ['>1024', '1025-65535'],
+    ['<1024', '1-1023'],
+  ])('converts port %s to a range', (port, range) => {
+    const { policies, commands } = one({ service: ['s'] }, service({ port }));
+    expect(policies[0].disabled).toBe(false);
+    expect(commands.join('\n')).toContain(`destination-port ${range}`);
+  });
+
+  it('expresses ICMP type and code', () => {
+    const { commands, policies } = one({ service: ['s'] }, [{ uid: 's', type: 'service-icmp', name: 'echo', 'icmp-type': 8, 'icmp-code': 0 }]);
+    expect(policies[0].disabled).toBe(false);
+    expect(commands.join('\n')).toMatch(/icmp-type 8\n.*icmp-code 0/);
+  });
+
+  it('expresses another IP protocol by number', () => {
+    const { commands, policies } = one({ service: ['s'] }, [{ uid: 's', type: 'service-other', name: 'proto99', 'ip-protocol': 99 }]);
+    expect(policies[0].disabled).toBe(false);
+    expect(commands.join('\n')).toContain('application proto99 protocol 99');
+  });
+
+  it.each([
+    ['a source port on a well-known port', service({ port: '443', 'source-port': '5000' })],
+    ['no port', service({})],
+    ['a bad port', service({ port: '70000' })],
+    ['a protocol signature', service({ port: '8080', 'match-by-protocol-signature': true })],
+    ['a match expression', [{ uid: 's', type: 'service-other', name: 'ike', 'ip-protocol': 17, match: 'uh_dport=500' }]],
+    ['an ICMPv6 type', [{ uid: 's', type: 'service-icmp6', name: 'echo6', 'icmp-type': 128 }]],
+    ['an unsupported type', [{ uid: 's', type: 'service-dce-rpc', name: 'ssh' }]],
+    ['an empty group', [{ uid: 's', type: 'service-group', name: 'none', members: [] }]],
+  ])('deactivates a service with %s', (label, extra) => {
+    const result = one({ service: ['s'], action: 'drp' }, extra);
+    expect(result.policies[0].disabled).toBe(true);
+    expect(result.commands).toContain('deactivate security policies global policy r');
+    expect(result.xml).toContain('<policy inactive="inactive">');
+    expect(result.text).toMatch(/later allow rule could now pass/);
+  });
+});

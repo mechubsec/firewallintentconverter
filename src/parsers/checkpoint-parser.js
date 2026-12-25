@@ -22,7 +22,10 @@
  *   3. JSON + Gaia clish text separated by "--- GAIA CLISH ---"
  */
 
-import { createWarning, safeJsonParse, detectIpVersion, buildStaticNatFields } from './parser-utils.js';
+import {
+  createWarning, safeJsonParse, detectIpVersion, buildStaticNatFields,
+  isPredefEquivalent, mapAppToJunos, JUNOS_PREDEFINED_APPS, WELL_KNOWN_PORTS,
+} from './parser-utils.js';
 
 // ---------------------------------------------------------------------------
 // Main Parser Entry Point
@@ -50,6 +53,8 @@ export function parseCheckPointConfig(configText) {
 
   // 3. Build UID → object map from objects-dictionary arrays
   const uidMap = buildUidMap(configJson, warnings);
+
+  renameMisleadingServices(uidMap, warnings);
 
   // 4. Extract version and gateway info
   const version = extractVersion(configJson);
@@ -803,81 +808,95 @@ function parseServiceObjects(uidMap, warnings) {
   const serviceObjects = [];
 
   for (const [_uid, obj] of uidMap) {
-    if (!obj || !obj.type) continue;
-    const type = obj.type;
+    if (!obj || !obj.type?.startsWith('service-') || obj.type === 'service-group') continue;
     const name = obj.name || '';
 
     // Skip special/any
     if (obj._special === 'any') continue;
     if (!name || name === 'Any') continue;
 
-    if (type === 'service-tcp') {
-      serviceObjects.push({
-        name,
-        protocol: 'tcp',
-        port_range: normalizePort(obj.port),
-        source_port: normalizePort(obj['source-port']) || '',
-        description: obj.comments || '',
-      });
-    } else if (type === 'service-udp') {
-      serviceObjects.push({
-        name,
-        protocol: 'udp',
-        port_range: normalizePort(obj.port),
-        source_port: normalizePort(obj['source-port']) || '',
-        description: obj.comments || '',
-      });
-    } else if (type === 'service-icmp' || type === 'service-icmp6') {
-      const proto = type === 'service-icmp' ? 'icmp' : 'icmp6';
-      const icmpType = obj['icmp-type'] !== undefined ? String(obj['icmp-type']) : '';
-      const icmpCode = obj['icmp-code'] !== undefined ? String(obj['icmp-code']) : '';
-      let portRange = 'any';
-      if (icmpType) {
-        portRange = icmpCode ? `${icmpType}/${icmpCode}` : icmpType;
-      }
-      serviceObjects.push({
-        name,
-        protocol: proto,
-        port_range: portRange,
-        source_port: '',
-        description: obj.comments || '',
-      });
-    } else if (type === 'service-other') {
-      // Map IP protocol number
-      const ipProto = obj['ip-protocol'] !== undefined ? String(obj['ip-protocol']) : '';
-      const protoName = mapIpProtocolNumber(ipProto);
-      serviceObjects.push({
-        name,
-        protocol: protoName,
-        port_range: 'any',
-        source_port: '',
-        description: obj.comments || '',
-      });
-    }
+    // Objects that cannot be matched exactly are left out; rules using them are deactivated
+    const { problem, ...service } = describeService(obj);
+    if (problem) continue;
+    serviceObjects.push({ name, source_port: '', ...service, description: obj.comments || '' });
   }
 
   return serviceObjects;
 }
 
 /**
- * Normalizes a Check Point port field.
- * Can be a string like "80", "8000-8100", ">1024", or a number.
- * Returns the string as-is (pass-through) or "any" for empty/missing.
+ * Normalizes a Check Point port ("80", "8000-8100", ">1024", "<1024") to a Junos port or range,
+ * or null when it is missing or not one of those forms.
  */
 function normalizePort(port) {
-  if (port === undefined || port === null || port === '') return 'any';
-  return String(port);
+  const match = String(port ?? '').trim().match(/^([<>]?)(\d{1,5})(?:-(\d{1,5}))?$/);
+  if (!match || (match[1] && match[3])) return null;
+  const [, operator, first, last] = match;
+  let low = Number(first);
+  let high = Number(last ?? first);
+  if (operator === '>') [low, high] = [low + 1, 65535];
+  if (operator === '<') [low, high] = [1, high - 1];
+  if (low < 1 || high > 65535 || low > high) return null;
+  return low === high ? String(low) : `${low}-${high}`;
+}
+
+/** Returns the service fields that match a Check Point service object exactly, or `{ problem }`. */
+function describeService(obj) {
+  const type = obj.type || '';
+  const has = value => value !== undefined && value !== null && value !== '';
+  if (type === 'service-tcp' || type === 'service-udp') {
+    const protocol = type.slice('service-'.length);
+    const port = normalizePort(obj.port);
+    if (!port) return { problem: has(obj.port) ? `port "${obj.port}"` : 'no port' };
+    if (obj['match-by-protocol-signature'] === true) return { problem: 'protocol signature match' };
+    if (!has(obj['source-port'])) return { protocol, port_range: port };
+    const sourcePort = normalizePort(obj['source-port']);
+    if (!sourcePort) return { problem: `source port "${obj['source-port']}"` };
+    // The converter would replace the object with the predefined application and lose the source port
+    if (isPredefEquivalent(obj.name, protocol, port)) return { problem: `source port ${sourcePort}` };
+    return { protocol, port_range: port, source_port: sourcePort };
+  }
+  if (type === 'service-icmp' || type === 'service-icmp6') {
+    const fields = {};
+    if (has(obj['icmp-type'])) fields.icmp_type = String(obj['icmp-type']);
+    if (has(obj['icmp-code'])) fields.icmp_code = String(obj['icmp-code']);
+    // Junos ICMPv6 uses icmp6-type/icmp6-code, which the converter does not write
+    if (type === 'service-icmp6' && Object.keys(fields).length > 0) return { problem: 'ICMPv6 type or code' };
+    return { protocol: type.slice('service-'.length), port_range: '', ...fields };
+  }
+  if (type === 'service-other') {
+    if (has(obj.match)) return { problem: 'match expression' };
+    const number = Number(obj['ip-protocol']);
+    if (!has(obj['ip-protocol']) || !Number.isInteger(number) || number < 0 || number > 255) {
+      return { problem: 'no IP protocol number' };
+    }
+    if (number === 6 || number === 17) return { protocol: number === 6 ? 'tcp' : 'udp', port_range: '1-65535' };
+    if (number === 1) return { protocol: 'icmp', port_range: '' };
+    return { protocol: 'ip', protocol_number: String(number), port_range: '' };
+  }
+  return { problem: `type ${type || 'unknown'}` };
 }
 
 /**
- * Maps an IP protocol number to a name.
+ * Renames service objects whose name alone would make the converter use a predefined Junos
+ * application with another protocol or port: the object's own definition must win.
  */
-function mapIpProtocolNumber(protoNum) {
-  const map = {
-    '1': 'icmp', '6': 'tcp', '17': 'udp', '47': 'gre',
-    '50': 'esp', '51': 'ah', '89': 'ospf', '132': 'sctp',
-  };
-  return map[String(protoNum)] || `ip-proto-${protoNum}`;
+function renameMisleadingServices(uidMap, warnings) {
+  const taken = new Set([...uidMap.values()].map(obj => obj?.name));
+  for (const obj of uidMap.values()) {
+    if (!obj?.name || !obj.type?.startsWith('service-') || obj.type === 'service-group') continue;
+    const predefined = mapAppToJunos(obj.name);
+    if (!JUNOS_PREDEFINED_APPS.has(predefined)) continue;
+    const { problem, protocol, port_range: port } = describeService(obj);
+    if (problem || WELL_KNOWN_PORTS[`${protocol}/${port}`] === predefined) continue;
+    let name = `cp-${obj.name}`;
+    while (taken.has(name) || JUNOS_PREDEFINED_APPS.has(mapAppToJunos(name))) name = `cp-${name}`;
+    taken.add(name);
+    warnings.push(createWarning('info', `service/${name}`,
+      `Service "${obj.name}" is not the predefined ${predefined} — renamed to "${name}"`,
+      'Keep the custom application definition'));
+    obj.name = name;
+  }
 }
 
 
@@ -1136,11 +1155,16 @@ function unexpressedObjects(refs, uidMap, isService, seen) {
     }
     if (seen.has(obj)) continue;
     seen.add(obj);
+    const isGroup = Array.isArray(obj.members) || obj.type === 'group' || obj.type === 'service-group';
     if (obj.type === 'group-with-exclusion') reasons.push(`group with exclusion "${obj.name}"`);
     else if (obj.name === 'All_Internet' || obj.name === 'Internet') reasons.push(`"${obj.name}" (depends on gateway topology)`);
-    else if (Array.isArray(obj.members)) {
+    else if (isGroup && !(obj.members?.length > 0)) reasons.push(`empty group "${obj.name}"`);
+    else if (isGroup) {
       for (let i = obj.members.length - 1; i >= 0; i--) pending.push(obj.members[i]);
-    } else if (!isService && obj.type !== 'access-role' && !CONVERTED_ADDRESS_TYPES.has(obj.type)) {
+    } else if (isService) {
+      const { problem } = describeService(obj);
+      if (problem) reasons.push(`service "${obj.name}" (${problem})`);
+    } else if (obj.type !== 'access-role' && !CONVERTED_ADDRESS_TYPES.has(obj.type)) {
       // Access roles are reported separately
       reasons.push(`object "${obj.name}" of type ${obj.type || 'unknown'}`);
     }
