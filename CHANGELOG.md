@@ -4,24 +4,35 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+The SonicWall importer is built from public documentation and synthetic data
+and is untested against a real SonicWall export. Review its output; the list
+below covers the cases that are tested, not every SonicOS setting.
+
 ### Security
-- SonicWall: converted rules no longer match more than the source rule. Users,
-  Geo-IP, country, Botnet, SaaS and IOC filters, source port, schedules,
-  missing or incomplete (MAC, wildcard FQDN) objects, unrecognised settings and
-  IPv6 any-to-any are deactivated with a warning naming the rule. Disabled
-  rules are no longer emitted as active, and service objects in the API shape
-  no longer become "TCP any".
-- SonicWall NAT: source, destination and service matches are kept;
-  no-translation policies become `source-nat off`; policies that cannot be
-  expressed are omitted with a warning.
+- SonicWall access rules are deactivated, with a warning, when they use
+  included or excluded users, Geo-IP, country, Botnet, SaaS or IOC filters, a
+  source port, a schedule, a missing or incomplete address or service (MAC and
+  wildcard FQDN objects among them), an unrecognised or unreadable setting, or
+  an address family Junos would not keep apart.
+- `enable: false` (boolean or string) rules are no longer emitted as active.
+- A custom service or group named like a Junos predefined application is
+  renamed `<name>-custom` so its own ports are kept.
+- Malformed subnet masks and port definitions are rejected instead of becoming
+  `/0` or "any port"; bare route destinations are `/32` or `/128`.
+- NAT: source, destination and service matches are read; inbound and outbound
+  interfaces become their zones; no-translation policies become
+  `source-nat off`. A policy that is disabled, or whose zone, addresses,
+  service or egress interface cannot be established, is omitted with a warning.
+  A later NAT policy may then translate the traffic it covered.
 
 ### Fixed
-- SonicWall: the SonicOS API's `ipv4`/`ipv6`-wrapped JSON and the CLI guide's
-  grammar are read; route object references no longer break conversion; input
-  with no rules, including a `.exp` export, now warns.
-
-The SonicWall importer is built from public documentation and synthetic data
-and is untested against a real export.
+- SonicWall: reads the SonicOS API's `ipv4`/`ipv6`-wrapped JSON and the CLI
+  guide's grammar, including block-form objects.
+- SonicWall: route object references, interface-address NAT, prototype-like
+  service names, unreadable entries and duplicate rule names no longer abort
+  conversion.
+- SonicWall: input with no rules warns, including a `.exp` export; CLI and IPv6
+  route policies that are not converted are reported.
 
 ## [1.4.1] - 2026-11-12
 
