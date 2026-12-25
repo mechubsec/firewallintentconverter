@@ -16,7 +16,8 @@ below covers the cases that are tested, not every SonicOS setting.
   an address family Junos would not keep apart.
 - `enable: false` (boolean or string) rules are no longer emitted as active.
 - A custom service or group named like a Junos predefined application is
-  renamed `<name>-custom` so its own ports are kept.
+  renamed `<name>-custom` so its own ports are kept, unless its protocol and
+  port are that application's.
 - Malformed subnet masks and port definitions are rejected instead of becoming
   `/0` or "any port"; bare route destinations are `/32` or `/128`.
 - NAT: source, destination and service matches are read; inbound and outbound
@@ -31,6 +32,8 @@ below covers the cases that are tested, not every SonicOS setting.
 - SonicWall: route object references, interface-address NAT, prototype-like
   service names, unreadable entries and duplicate rule names no longer abort
   conversion.
+- SonicWall: the built-in sample's NAT policies now match its LAN subnet and
+  WAN interface address instead of `0.0.0.0/0`.
 - SonicWall: input with no rules warns, including a `.exp` export; CLI and IPv6
   route policies that are not converted are reported.
 
