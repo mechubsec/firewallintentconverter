@@ -217,12 +217,13 @@ describe('a translation row without the auto-generated flag', () => {
     ['one destination', { 'original-destination': 'web' }],
     ['one service', { 'original-service': 'https' }],
     ['another method', { method: 'static' }],
+    ['the same traffic', {}],
   ])('keeps the automatic NAT of its object when it is for %s', (_, overrides) => {
-    expect(names(overrides)).toContain('auto-srv');
+    expect(names(overrides).at(-1)).toBe('auto-srv');
   });
 
-  it('is taken as the automatic one when it matches the same traffic', () => {
-    expect(names({})).toEqual(['listed']);
+  it('is the automatic one only when the export says so', () => {
+    expect(names({ 'auto-generated': true })).toEqual(['listed']);
   });
 });
 

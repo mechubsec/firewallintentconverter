@@ -1450,17 +1450,6 @@ function parseNatRulebase(configJson, uidMap, autoNatRows, warnings) {
 }
 
 /**
- * Whether a row without the auto-generated flag can be the automatic one of the object in `cell`:
- * the same method, for any peer and service. A narrower row leaves traffic to the automatic one.
- */
-function looksAutomatic(row, cell, uidMap) {
-  const settings = resolveUid(row[cell], uidMap)?.['nat-settings'];
-  const peer = cell === 'original-source' ? 'original-destination' : 'original-source';
-  return row.method === settings?.method
-    && [peer, 'original-service'].every(other => row[other] === undefined || isUnrestricted(row[other], uidMap));
-}
-
-/**
  * Builds NAT rows for objects with automatic NAT (`nat-settings`) that no automatic rule in the
  * export covers, in Check Point's order: static first, then hide from hosts to networks.
  * Translated addresses are added to `uidMap` as objects. Unsupported settings are warned about.
@@ -1470,14 +1459,10 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
   const listed = [
     ...flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase),
     ...flattenNatRulebase(configJson['nat-rules']),
-  // An exemption row says nothing about whether the object's own translation is listed
-  ].filter(row => row['auto-generated'] !== false
-    && !(row['auto-generated'] === undefined
-    && (isOriginalObject(row['translated-source'], uidMap) || isSameCell(row, 'source'))));
+  // A row without the flag may be a manual one, which leaves the object's own NAT in place
+  ].filter(row => row['auto-generated'] === true);
   const covered = new Set(listed.flatMap(row => (
-    ['original-source', 'original-destination']
-      .filter(cell => row['auto-generated'] === true || looksAutomatic(row, cell, uidMap))
-      .map(cell => extractUidString(row[cell]))
+    ['original-source', 'original-destination'].map(cell => extractUidString(row[cell]))
   )));
 
   const rank = obj => (obj['nat-settings'].method === 'static' ? 0 : ['host', 'address-range', 'network'].indexOf(obj.type) + 1);
@@ -1552,7 +1537,7 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
     }
   }
   if (rows.length > 0 && flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase)
-    .some(row => row['auto-generated'] === false)) {
+    .some(row => row['auto-generated'] !== true)) {
     warnings.push(createWarning('warning', 'nat/auto',
       'Automatic NAT built from object settings is placed after the listed manual rules; on Check Point, '
         + 'manual rules below the automatic section come after it',
