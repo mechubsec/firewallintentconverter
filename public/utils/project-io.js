@@ -21,7 +21,7 @@ const VENDOR_NAMES = {
 const STATE_KEYS = [
   'configText', 'intermediateConfig', 'sourceVendor', 'sourceModel', 'targetModel',
   'srxLicense', 'portProfile', 'siteName', 'siteGroup', 'interfaceMappings',
-  'isSanitized', 'sanitizationTable', 'parseWarnings', 'parseStats',
+  'isSanitized', 'hiddenText', 'sanitizationTable', 'parseWarnings', 'parseStats',
   'projectSecurityMode',
   'warningStatuses', 'srxTranslatedPolicies', 'srxOutput', 'convertWarnings',
   'conversionSummary', 'outputFormat', 'targetContext', 'greenfieldMode',
@@ -42,6 +42,7 @@ const STATE_DEFAULTS = {
   siteGroup: '',
   interfaceMappings: {},
   isSanitized: false,
+  hiddenText: null,
   sanitizationTable: null,
   projectSecurityMode: 'unsanitized',
   parseWarnings: [],
