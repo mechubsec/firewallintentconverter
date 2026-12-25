@@ -160,9 +160,8 @@ it('sanitizing after accepting a rule keeps the review, the output and the undo 
 /** Save the current workspace and load it into an empty one, through the real project hook. */
 async function saveAndLoad() {
   const { config: cfg, conv, merge: slots } = store.state;
-  // The JSON round trip splits parseStats from intermediateConfig.metadata, which saving rejects as shared.
   const { serialized } = await serializeProjectExport(
-    JSON.parse(JSON.stringify(assembleProjectStateBag(cfg, conv, store.state.ui, slots))), 'p', { mode: 'unsanitized', confirmation: 'EXPORT UNSANITIZED' });
+    assembleProjectStateBag(cfg, conv, store.state.ui, slots), 'p', { mode: 'unsanitized', confirmation: 'EXPORT UNSANITIZED' });
   store.state = { ...store.state, config: { ...config.initialState }, merge: { ...merge.initialState }, conv: { ...conversion.initialState } };
   vi.stubGlobal('FileReader', class { readAsText() { this.onload({ target: { result: serialized } }); } });
   const project = render(useProject);

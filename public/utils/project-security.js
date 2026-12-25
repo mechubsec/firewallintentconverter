@@ -149,7 +149,7 @@ function walk(
   value,
   visitor,
   path = [],
-  state = { depth: 0, nodes: 0, seen: new WeakSet() },
+  state = { depth: 0, nodes: 0, open: new WeakSet() },
   parent = null,
 ) {
   state.nodes += 1;
@@ -165,10 +165,11 @@ function walk(
 
   const isArray = Array.isArray(value);
   const expectedPrototype = isArray ? Array.prototype : Object.prototype;
-  if (prototypeOf(value) !== expectedPrototype || state.seen.has(value)) {
+  // Only a value inside itself is a cycle; parsers use one array or object in several places
+  if (prototypeOf(value) !== expectedPrototype || state.open.has(value)) {
     throw new ProjectSecurityError('unsafe_state');
   }
-  state.seen.add(value);
+  state.open.add(value);
 
   if (ownPropertySymbols(value).length > 0) {
     throw new ProjectSecurityError('unsafe_state');
@@ -212,11 +213,13 @@ function walk(
       const descriptor = requiredDataDescriptor(value, key);
       state.nodes += 1;
       if (state.nodes > MAX_PROJECT_NODES) throw new ProjectSecurityError('unsafe_state');
-      walk(descriptor.value, visitor, [...path, key], state, value);
+      // An undefined field is an absent one, as in JSON
+      if (descriptor.value !== undefined) walk(descriptor.value, visitor, [...path, key], state, value);
     }
   }
 
   state.depth -= 1;
+  state.open.delete(value);
 }
 
 function cloneValidated(value, omitRestorationTables = false) {
@@ -233,7 +236,8 @@ function cloneValidated(value, omitRestorationTables = false) {
   const clone = {};
   for (const key of ownPropertyNames(value)) {
     if (omitRestorationTables && key === 'sanitizationTable') continue;
-    clone[key] = cloneValidated(requiredDataDescriptor(value, key).value, omitRestorationTables);
+    const field = requiredDataDescriptor(value, key).value;
+    if (field !== undefined) clone[key] = cloneValidated(field, omitRestorationTables);
   }
   return clone;
 }
