@@ -1159,7 +1159,7 @@ export function parseOpnsenseConfig(configText) {
   const warnings = [];
   const context = {
     warnings,
-    warn: (element, message, suggestion = '') => warnings.push(createWarning('warning', scrub(element), scrub(message), suggestion)),
+    warn: (element, message, suggestion = '') => warnings.push(createWarning('warning', scrub(element), scrub(message.replace(/[\r\n]+/g, ' ')), suggestion)),
     gateways: parseGateways(root),
     interfaces: new Map(),
     groups: new Map(),
