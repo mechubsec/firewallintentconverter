@@ -108,6 +108,8 @@ function parseJsonFormat(text, warnings) {
     return buildEmptyResult(warnings);
   }
 
+  dropUnreadableEntries(config, warnings);
+
   // Parse each section
   const zones = parseJsonZones(config, warnings);
   const interfaces = parseJsonInterfaces(config, warnings);
@@ -209,6 +211,56 @@ function parseJsonFormat(text, warnings) {
 }
 
 
+const SECTIONS = [
+  'zones', 'interfaces', 'address_objects', 'address_groups', 'service_objects', 'service_groups',
+  'access_rules', 'access_rule', 'nat_policies', 'route_policies',
+];
+const FAMILIES = ['ipv4', 'ipv6', 'mac', 'fqdn'];
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Removes entries that are not objects (with a warning) and makes the text
+ * fields every section parser reads either strings or absent. Mutates `config`.
+ */
+function dropUnreadableEntries(config, warnings) {
+  for (const section of SECTIONS) {
+    if (config[section] === undefined) continue;
+    const skip = () => warnings.push(createWarning('warning', section,
+      `An entry in "${section}" is not readable and was skipped`
+        + (section.startsWith('access_rule') ? '; if it was a deny, a later allow could now pass that traffic' : ''),
+      'Check the export and add the entry by hand'));
+    const records = list => safeArray(list === null ? [null] : list).filter(item => {
+      if (!isRecord(item)) {
+        skip();
+        return false;
+      }
+      for (const key of ['name', 'comment', 'from', 'to', 'security_type']) {
+        if (typeof item[key] === 'number') item[key] = String(item[key]);
+        else if (item[key] !== undefined && typeof item[key] !== 'string') delete item[key];
+      }
+      return true;
+    });
+    const families = item => {
+      for (const family of FAMILIES) {
+        // "mac" is also a plain field of interface entries
+        if (isRecord(item[family]) || Array.isArray(item[family]) || item[family] === null) {
+          item[family] = records(item[family]);
+        }
+      }
+      return item;
+    };
+
+    const value = config[section];
+    if (Array.isArray(value)) config[section] = records(value).map(families);
+    else if (isRecord(value) && section !== 'zones') families(value);
+    else {
+      skip();
+      delete config[section];
+    }
+  }
+}
+
+
 // ---------------------------------------------------------------------------
 // JSON Section Parsers
 // ---------------------------------------------------------------------------
@@ -282,8 +334,9 @@ function parseJsonInterfaces(config, warnings) {
     if (staticConfig) {
       const addr = staticConfig.ip || '';
       const mask = staticConfig.netmask || '255.255.255.255';
-      if (addr) {
-        ip = `${addr}/${swMaskToCidr(mask)}`;
+      const cidr = swMaskToCidr(mask);
+      if (addr && cidr !== null) {
+        ip = `${addr}/${cidr}`;
       }
     }
 
@@ -330,8 +383,8 @@ function parseJsonAddressObjects(config, warnings) {
         description: obj.description || '',
         tags: [],
       });
-    } else if (obj.network && (obj.network.subnet || obj.network.ip)) {
-      const cidr = swMaskToCidr(obj.network.mask || '255.255.255.255');
+    } else if (obj.network && (obj.network.subnet || obj.network.ip) && swMaskToCidr(obj.network.mask) !== null) {
+      const cidr = swMaskToCidr(obj.network.mask);
       objects.push({
         name,
         type: 'network',
@@ -347,6 +400,8 @@ function parseJsonAddressObjects(config, warnings) {
         description: obj.description || '',
         tags: [],
       });
+    } else {
+      warnUnusableAddress(name, warnings);
     }
   }
 
@@ -364,8 +419,9 @@ function parseJsonAddressObjects(config, warnings) {
         description: obj.description || '',
         tags: [],
       });
-    } else if (obj.network && (obj.network.subnet || obj.network.ip)) {
-      const prefix = String(obj.network.mask || obj.network.prefix || '128').replace(/^\//, '');
+    } else if (obj.network && (obj.network.subnet || obj.network.ip)
+      && swMaskToCidr(obj.network.mask ?? obj.network.prefix, 128) !== null) {
+      const prefix = swMaskToCidr(obj.network.mask ?? obj.network.prefix, 128);
       objects.push({
         name,
         type: 'network',
@@ -373,6 +429,8 @@ function parseJsonAddressObjects(config, warnings) {
         description: obj.description || '',
         tags: [],
       });
+    } else {
+      warnUnusableAddress(name, warnings);
     }
   }
 
@@ -420,6 +478,13 @@ function parseJsonAddressObjects(config, warnings) {
   }
 
   return objects;
+}
+
+/** Warns about an address object with no host, range or well-formed network. */
+function warnUnusableAddress(name, warnings) {
+  warnings.push(createWarning('warning', `address/${name}`,
+    `Address object "${name}" skipped - it has no usable host, range, or subnet and mask`,
+    'Correct the object before enabling rules that use it'));
 }
 
 /**
@@ -508,18 +573,28 @@ function parseJsonServiceObjects(config, warnings) {
 /** IP protocol numbers behind the SonicOS API's flag-style service objects. */
 const SERVICE_IP_PROTOCOLS = { igmp: '2', gre: '47', esp: '50', ah: '51' };
 
+/** Returns "N" or "N-M" for a port, "N-M" string, {begin,end} or {port}; null for anything else. */
+function parsePortRange(range) {
+  let begin = range?.begin ?? range?.port;
+  let end = range?.end ?? begin;
+  if (typeof range === 'string' || typeof range === 'number') [begin, end = begin] = String(range).split(/-(.*)/);
+  if (![begin, end].every(port => /^\d{1,5}$/.test(port))) return null;
+  const [low, high] = [Number(begin), Number(end)];
+  if (low < 1 || high > 65535 || low > high) return null;
+  return low === high ? String(low) : `${low}-${high}`;
+}
+
 /**
  * Returns a service object's protocol and ports, or null when they cannot be
  * expressed (never guess TCP or "any port").
  */
 function parseServiceDefinition(svc) {
-  const portsOf = range => {
-    const { begin, end = begin } = range || {};
-    if (begin === undefined) return 'any';
-    return begin === end ? String(begin) : `${begin}-${end}`;
+  const withPorts = (protocol, range) => {
+    const portRange = parsePortRange(range);
+    return portRange ? { protocol, port_range: portRange } : null;
   };
   for (const protocol of ['tcp', 'udp']) {
-    if (svc[protocol]) return { protocol, port_range: portsOf(svc[protocol]) };
+    if (svc[protocol] !== undefined) return withPorts(protocol, svc[protocol]);
   }
   for (const protocol of ['icmp', 'icmpv6']) {
     if (!svc[protocol]) continue;
@@ -529,15 +604,15 @@ function parseServiceDefinition(svc) {
   }
   const number = svc.custom ?? Object.entries(SERVICE_IP_PROTOCOLS).find(([key]) => svc[key])?.[1];
   if (number !== undefined) {
-    const protocolNumber = String(number.protocol ?? number);
+    const protocolNumber = String(number?.protocol ?? number);
     return /^\d{1,3}$/.test(protocolNumber) ? { protocol: 'ip', protocol_number: protocolNumber, port_range: '' } : null;
   }
   // Earlier accepted layout: { protocol, port_range }
   let protocol = '';
   if (typeof svc.protocol === 'string') protocol = svc.protocol.toLowerCase();
   else protocol = ['tcp', 'udp', 'icmp'].find(key => svc.protocol?.[key]) || '';
-  if (!protocol) return null;
-  return { protocol, port_range: svc.port_range ? portsOf(svc.port_range) : 'any' };
+  if (protocol === 'icmp') return { protocol, port_range: '' };
+  return ['tcp', 'udp'].includes(protocol) ? withPorts(protocol, svc.port_range) : null;
 }
 
 /** Names (raw and Junos-mapped) of service objects that were skipped. */
@@ -619,7 +694,7 @@ function parseJsonAccessRules(config, warnings) {
 
     // Action mapping
     let action = 'deny';
-    const rawAction = (rule.action || '').toLowerCase();
+    const rawAction = String(rule.action ?? '').toLowerCase();
     if (rawAction === 'allow' || rawAction === 'permit') {
       action = 'allow';
     } else if (rawAction === 'deny' || rawAction === 'discard' || rawAction === 'drop') {
@@ -644,7 +719,7 @@ function parseJsonAccessRules(config, warnings) {
     const priority = manualPriority(rule);
 
     // Enabled state
-    const enabled = rule.enable !== false && rule.enabled !== false;
+    const enabled = !isSwitchedOff(rule);
 
     // DPI
     const dpiEnabled = rule.dpi === true;
@@ -737,22 +812,33 @@ function warnMixedPriority(rules, manualPriority, warnings) {
 
 const ALWAYS_SCHEDULE = /^always([ _-]?on)?$/i;
 
-/** True when an optional SonicWall setting is switched on or holds a value. */
+/** True when an optional SonicWall setting is switched on or holds a value (no recursion: input is untrusted). */
 function isSet(value) {
-  if (!value) return false;
-  if (Array.isArray(value)) return value.some(isSet);
-  if (typeof value !== 'object') return true;
-  if ('enable' in value) return value.enable === true;
-  if (value.none === true) return false;
-  return Object.values(value).some(isSet);
+  const pending = [value];
+  while (pending.length > 0) {
+    const item = pending.pop();
+    if (!item) continue;
+    if (typeof item !== 'object') return true;
+    if (!Array.isArray(item) && 'enable' in item) {
+      if (item.enable === true) return true;
+    } else if (item.none !== true) {
+      for (const child of Object.values(item)) pending.push(child);
+    }
+  }
+  return false;
+}
+
+/** True for `enable: false` in either spelling, as a boolean or a string. */
+function isSwitchedOff(rule) {
+  return [rule.enable, rule.enabled].some(value => value === false || value === 'false');
 }
 
 /** True when an address or service reference is in a shape this parser resolves. */
 function isKnownReference(field) {
   if (field === undefined || field === null || typeof field === 'string') return true;
-  if (Array.isArray(field)) return field.every(item => typeof item === 'string' || item?.name || item?.group);
-  return Boolean(field.any === true || field.any === 'true' || field.original === true || field.original === 'true'
-    || field.name || field.group);
+  const isNamed = item => typeof (item?.name ?? item?.group) === 'string';
+  if (Array.isArray(field)) return field.length > 0 && field.every(item => typeof item === 'string' || isNamed(item));
+  return [field.any, field.original].some(flag => flag === true || flag === 'true') || isNamed(field);
 }
 
 /** Lists the match conditions of one JSON access rule that the schema cannot express. */
@@ -776,7 +862,11 @@ function unexpressedConditions(rule, scheduleName, isIpv6, srcAddrs, dstAddrs) {
   if (!isKnownReference(rule.destination?.address)) conditions.push('unrecognised destination address');
   if (!isKnownReference(rule.service)) conditions.push('unrecognised service');
   if (!rule.from || !rule.to) conditions.push('missing from/to zone');
-  for (const setting of rule.unrecognisedSettings || []) conditions.push(`unrecognised setting "${setting}"`);
+  if (!/^(allow|permit|deny|discard|drop)$/i.test(rule.action)) conditions.push('unreadable action');
+  const unrecognised = rule.unrecognisedSettings ?? [];
+  for (const setting of Array.isArray(unrecognised) ? unrecognised : ['unrecognisedSettings']) {
+    conditions.push(`unrecognised setting "${setting}"`);
+  }
   // Junos "any" covers IPv4 too, so an IPv6 any-to-any rule would widen.
   if (isIpv6 && srcAddrs.includes('any') && dstAddrs.includes('any')) conditions.push('IPv6-only any-to-any match');
   return conditions;
@@ -875,8 +965,9 @@ function parseJsonNatPolicies(config, serviceObjects, warnings) {
     const match = natServiceMatch(rule.service, serviceObjects);
     const translatedService = natServiceMatch(rule.translated_service, serviceObjects);
     let reason = '';
-    if (rule.enable === false || rule.enabled === false) reason = 'it is disabled on the SonicWall';
-    else if (![source, destination, rule.translated_source, rule.translated_destination].every(isKnownReference)) {
+    if (isSwitchedOff(rule)) reason = 'it is disabled on the SonicWall';
+    else if (![source, destination, rule.translated_source, rule.translated_destination]
+      .every(field => !Array.isArray(field) && isKnownReference(field))) {
       reason = 'an address reference is in an unrecognised shape';
     } else if (match === null) reason = 'its match service is not a single TCP/UDP service';
     else if (translatedService === null || translatedService?.port.includes('-')) reason = 'its translated service is not a single port';
@@ -974,15 +1065,32 @@ function parseJsonRoutePolicies(config, addressObjects, warnings) {
     const value = values.get(field?.name);
     return value && /^[0-9a-fA-F:.]+\/\d+$/.test(value) ? value : null;
   };
+  // A bare address is one host; only an explicit "any" may become the default route.
+  const prefixOf = route => {
+    if (route.destination === 'any' || route.destination?.any === true) return '0.0.0.0/0';
+    const target = literal(route.destination);
+    if (!target || target.includes('/')) return target;
+    const mask = route.mask?.name || route.mask;
+    if (mask) return swMaskToCidr(mask) === null ? null : `${target}/${swMaskToCidr(mask)}`;
+    if (target === '0.0.0.0' || target === '::') return null;
+    return `${target}/${target.includes(':') ? 128 : 32}`;
+  };
+
+  for (const route of familyItems(config.route_policies, 'ipv6')) {
+    const label = route.name || route.comment || route.interface || 'route';
+    warnings.push(createWarning('warning', `route/${label}`,
+      `Route policy "${label}" skipped: IPv6 route policies are not converted`, 'Add this route by hand'));
+  }
 
   for (const [routeIndex, route] of routePolicies.entries()) {
     const iface = route.interface || '';
     const label = route.name || route.comment || `${iface || 'route'} #${routeIndex + 1}`;
-    const target = route.destination ? literal(route.destination) : '0.0.0.0';
+    const destination = prefixOf(route);
     const nextHop = route.gateway ? literal(route.gateway) : '';
     let reason = '';
-    if (!isAny(route.source) || !isAny(route.service)) reason = 'it also matches on source or service';
-    else if (target === null) reason = 'its destination is not a single host or network object';
+    if (isSwitchedOff(route)) reason = 'it is disabled on the SonicWall';
+    else if (!isAny(route.source) || !isAny(route.service)) reason = 'it also matches on source or service';
+    else if (!destination) reason = 'its destination is not a single host or network with a usable mask';
     else if (nextHop === null) reason = 'its gateway is not a host address';
     if (reason) {
       warnings.push(createWarning('warning', `route/${label}`,
@@ -990,8 +1098,6 @@ function parseJsonRoutePolicies(config, addressObjects, warnings) {
       continue;
     }
 
-    const mask = route.mask?.name || route.mask || '0.0.0.0';
-    const destination = target.includes('/') ? target : `${target}/${swMaskToCidr(mask)}`;
     const metric = route.metric || 1;
 
     routes.push({
@@ -1136,8 +1242,11 @@ function parseCliAddressObjects(lines, warnings) {
     const host = family.toLowerCase() === 'ipv6' ? '128' : '32';
     let value = '';
     if (type === 'host' && first) value = `${first}/${host}`;
-    else if (type === 'network' && first?.includes('/')) value = first;
-    else if (type === 'network' && second) value = `${first}/${swMaskToCidr(second.replace(/^\//, ''))}`;
+    else if (type === 'network' && first) {
+      const [base, inline] = first.split('/');
+      const bits = swMaskToCidr(inline ?? second, Number(host));
+      if (bits !== null) value = `${base}/${bits}`;
+    }
     else if (type === 'range' && second) value = `${first}-${second}`;
     else if (type === 'domain' && first) value = first;
 
@@ -1214,7 +1323,8 @@ function parseCliServiceObjects(lines, warnings, skipped) {
     if (!name) continue;
     const at = words.findIndex((word, index) => index > 1 && /^(tcp|udp)$/i.test(word));
     const [protocol, begin, end] = at < 0 ? [] : words.slice(at);
-    if (!protocol || !/^\d+$/.test(begin) || !/^\d+$/.test(end)) {
+    const portRange = protocol ? parsePortRange({ begin, end }) : null;
+    if (!portRange) {
       skipped.add(name).add(mapAppToJunos(name) || name);
       warnings.push(createWarning('warning', `service/${name}`,
         `Service object "${name}" skipped: only TCP and UDP port ranges are read from CLI text`,
@@ -1224,7 +1334,7 @@ function parseCliServiceObjects(lines, warnings, skipped) {
     services.push({
       name,
       protocol: protocol.toLowerCase(),
-      port_range: Number(begin) === Number(end) ? String(Number(begin)) : `${Number(begin)}-${Number(end)}`,
+      port_range: portRange,
       source_port: '',
       description: '',
     });
@@ -1604,19 +1714,19 @@ function isOriginal(field) {
 // ---------------------------------------------------------------------------
 
 /**
- * Converts a SonicWall subnet mask (dotted or CIDR) to CIDR prefix length.
+ * Converts a SonicWall subnet mask (dotted or prefix length) to a prefix length.
  *
- * @param {string} mask - Subnet mask in dotted notation (255.255.255.0) or CIDR (24)
- * @returns {string} - CIDR prefix length as string
+ * @param {string|number} mask - e.g. "255.255.255.0", "/24" or 24
+ * @param {number} [maxBits=32] - 128 for IPv6
+ * @returns {string|null} Prefix length, or null for a missing, malformed or non-contiguous mask
  */
-function swMaskToCidr(mask) {
-  if (!mask) return '32';
-  if (/^\d+$/.test(mask) && parseInt(mask) <= 32) return mask;
-  const parts = mask.split('.');
-  if (parts.length !== 4) return '32';
-  let cidr = 0;
-  for (const p of parts) cidr += (parseInt(p) >>> 0).toString(2).split('1').length - 1;
-  return String(cidr);
+function swMaskToCidr(mask, maxBits = 32) {
+  const text = String(mask ?? '').replace(/^\//, '');
+  if (/^\d{1,3}$/.test(text)) return Number(text) <= maxBits ? String(Number(text)) : null;
+  const octets = text.split('.');
+  if (octets.length !== 4 || !octets.every(octet => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)) return null;
+  const bits = octets.map(octet => Number(octet).toString(2).padStart(8, '0')).join('');
+  return /^1*0*$/.test(bits) ? String(bits.indexOf('0') < 0 ? 32 : bits.indexOf('0')) : null;
 }
 
 /**
