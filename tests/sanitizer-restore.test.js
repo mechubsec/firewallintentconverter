@@ -438,7 +438,7 @@ describe('address mapping', () => {
 const convert = async (text, format = 'set') => {
   const { intermediateConfig } = await parseConfig(text);
   const { output } = await convertConfig(intermediateConfig, format);
-  return format === 'set' ? output.commands.join('\n') : output.xml.replace(/<!--[^]*?-->/g, '');
+  return format === 'set' ? output.commands.join('\n') : output.xml;
 };
 const sampleText = name => SAMPLE_CONFIGS[name].xml || SAMPLE_CONFIGS[name].config
   || SAMPLE_CONFIGS[name].text || SAMPLE_CONFIGS[name].content;
