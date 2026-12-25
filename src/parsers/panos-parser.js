@@ -2508,7 +2508,7 @@ function parseSyslogConfig(config, warnings) {
           name: srv['@_name'] || srv.name || profileName,
           server: srv.server || srv['@_name'] || '',
           port: parseInt(srv.port || '514', 10),
-          transport: srv.transport || 'udp',
+          transport: (srv.transport || 'udp').toLowerCase(),
           facility: srv.facility || 'LOG_USER',
           profile: profileName,
         });
