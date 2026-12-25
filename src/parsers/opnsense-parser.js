@@ -33,6 +33,7 @@ const IPV6 = /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:\/(?:12[0-8]|1[01]\d|[1-9]
 const FQDN = /^(?=.{1,253}$)(?=.*[a-z])[a-z0-9_-]+(?:\.[a-z0-9_-]+)+\.?$/i;
 const BUILTIN_GROUPS = new Set(['openvpn', 'wireguard', 'enc0', 'ipsec']);
 const MAX_ALIAS_DEPTH = 32;
+const STATE_LIMITS = ['max', 'max-src-conn', 'max-src-nodes', 'max-src-states', 'max-src-conn-rate', 'max-src-conn-rates', 'overload'];
 // A Map, so an action such as "constructor" cannot reach an object prototype.
 const ACTIONS = new Map([['pass', 'allow'], ['block', 'deny'], ['reject', 'reset-both']]);
 const PORT_NAMES = {
@@ -134,6 +135,12 @@ function parseInterfaces(root, context) {
       blockPrivate: flag(node, 'blockpriv'),
       blockBogons: flag(node, 'blockbogons'),
     };
+    const vips = nodes(root.virtualip?.vip)
+      .filter((vip) => text(vip.interface) === key && ['ipalias', 'carp'].includes(text(vip.mode)))
+      .map((vip) => text(vip.subnet));
+    entry.unlistedV4 = vips.some((vip) => !vip.includes(':')) ? 'IP alias/CARP addresses' : '';
+    entry.unlistedV6 = [address6 && !entry.ipv6 ? 'tracked or dynamic IPv6 addresses' : '',
+      vips.some((vip) => vip.includes(':')) ? 'IPv6 alias/CARP addresses' : ''].filter(Boolean).join(' and ');
     context.interfaces.set(key, entry);
     context.zones.push({ name: key, description: oneLine(node.descr), interfaces: enabled && entry.name ? [entry.name] : [] });
     if (!enabled || !entry.name) continue;
@@ -162,7 +169,7 @@ function parseInterfaces(root, context) {
 /** Interface groups: name -> { members, sequence }. Built-in VPN groups become their own zone. */
 function parseInterfaceGroups(root, context) {
   for (const entry of nodes(root.ifgroups?.ifgroupentry)) {
-    context.groups.set(text(entry.ifname), { members: list(entry.members), sequence: Number(text(entry.sequence)) || 0 });
+    context.groups.set(text(entry.ifname), { members: text(entry.members).split(/[ |,]+/).filter(Boolean), sequence: Number(text(entry.sequence)) || 0 });
   }
 }
 
@@ -175,10 +182,16 @@ function ensureZone(context, name, description) {
 // Address objects and aliases
 // ---------------------------------------------------------------------------
 
-function addObject(context, name, type, value) {
-  if (context.objects.has(name)) return name;
-  context.objects.set(name, { name, type, value, ip_version: type === 'fqdn' ? 'any' : detectIpVersion(value) || 'any' });
-  return name;
+function addObject(context, name, type, value, ownAlias = false) {
+  // A generated name must not take over a user alias or an object with another definition.
+  for (let attempt = 1; ; attempt += 1) {
+    const candidate = attempt === 1 ? name : `${name}_${attempt}`;
+    if (!ownAlias && context.aliases.has(candidate)) continue;
+    const existing = context.objects.get(candidate);
+    if (existing && (existing.type !== type || existing.value !== value)) continue;
+    context.objects.set(candidate, { name: candidate, type, value, ip_version: type === 'fqdn' ? 'any' : detectIpVersion(value) || 'any' });
+    return candidate;
+  }
 }
 
 function addDynamic(context, name, kind, selector) {
@@ -193,15 +206,15 @@ function addDynamic(context, name, kind, selector) {
 }
 
 /** Adds an object for an IP, prefix, range or (inside aliases) FQDN; null when the entry is none of those. */
-function addLiteral(context, name, entry, allowName) {
+function addLiteral(context, name, entry, allowName, ownAlias = false) {
   if (isAddressLiteral(entry)) {
     const bits = entry.split('/')[1];
     const host = !bits || bits === (entry.includes(':') ? '128' : '32');
-    return addObject(context, name, host ? 'host' : 'subnet', host ? `${entry.split('/')[0]}/${entry.includes(':') ? 128 : 32}` : entry);
+    return addObject(context, name, host ? 'host' : 'subnet', host ? `${entry.split('/')[0]}/${entry.includes(':') ? 128 : 32}` : entry, ownAlias);
   }
   const range = entry.split('-');
-  if (range.length === 2 && range.every(isAddressLiteral)) return addObject(context, name, 'range', entry);
-  if (allowName && FQDN.test(entry)) return addObject(context, name, 'fqdn', entry);
+  if (range.length === 2 && range.every(isAddressLiteral)) return addObject(context, name, 'range', entry, ownAlias);
+  if (allowName && FQDN.test(entry)) return addObject(context, name, 'fqdn', entry, ownAlias);
   return null;
 }
 
@@ -259,7 +272,7 @@ function resolveAlias(context, name, stack = new Set()) {
       continue;
     }
     const objectName = entries.length === 1 ? name : `${name}_${index + 1}`;
-    const added = addLiteral(context, objectName, entry, true);
+    const added = addLiteral(context, objectName, entry, true, entries.length === 1);
     if (!added) {
       context.warn(`aliases/${name}`, `Alias "${name}" entry "${oneLine(entry)}" is not an address, range, hostname or known alias; it is not loaded.`);
       result.complete = false;
@@ -318,7 +331,8 @@ function resolveValue(context, value, family) {
     const iface = context.interfaces.get(own.key);
     if (!iface.enabled) return { names: [], missing: `disabled interface "${own.key}"` };
     const prefixes = [iface.ip, iface.ipv6].filter(Boolean);
-    const base = own.address ? value : `__${own.key}_network`;
+    const macroName = own.address ? value : `__${own.key}_network`;
+    const base = context.aliases.has(macroName) ? `${macroName}_if` : macroName;
     if (prefixes.length === 0 || (iface.dynamic && !iface.ip)) {
       addDynamic(context, base, 'unresolved', [base]);
       return { names: [base], problem: `${own.address ? 'address' : 'network'} of interface "${own.key}" is assigned at runtime` };
@@ -329,7 +343,8 @@ function resolveValue(context, value, family) {
       if (own.address) return addObject(context, name, 'host', `${address}/${address.includes(':') ? 128 : 32}`);
       return addObject(context, name, 'subnet', networkOf(address, bits));
     }).filter(fits);
-    return { names, empty: names.length === 0 };
+    const unlisted = [family !== 'inet6' ? iface.unlistedV4 : '', family !== 'inet' ? iface.unlistedV6 : ''].filter(Boolean).join(' and ');
+    return { names, empty: names.length === 0, partial: Boolean(unlisted), unlisted };
   }
   const literal = addLiteral(context, value, value, false);
   if (literal) return fits(literal) ? { names: [literal] } : { names: [], missing: `"${value}" (other address family)` };
@@ -340,7 +355,7 @@ function resolveValue(context, value, family) {
  * Resolves a rule's source or destination list. `conditions` receives whatever
  * prevents an exact match; `notes` receives parts pf does not load.
  */
-function resolveField(context, values, negated, family, label, conditions, notes) {
+function resolveField(context, values, negated, family, label, conditions, notes, narrowed) {
   const wildcard = family === 'inet' ? 'any-ipv4' : family === 'inet6' ? 'any-ipv6' : 'any';
   if (values.length === 0 || values.includes('any')) return { names: [wildcard], negate: false, wildcard: true };
   const results = values.map((value) => resolveValue(context, value, family));
@@ -348,9 +363,13 @@ function resolveField(context, values, negated, family, label, conditions, notes
     if (result.problem) conditions.push(`${label}: ${result.problem}`);
     if (result.missing) notes.push(`${label} ${result.missing} is not loaded`);
   }
+  for (const [index, result] of results.entries()) {
+    if (!result.partial || result.missing) continue;
+    narrowed.push(`${label} "${values[index]}" leaves out ${result.unlisted || 'members that are not converted'}`);
+  }
   const names = unique(results.flatMap((result) => result.names));
   if (negated && (values.length > 1 || results.some((result) => result.missing || result.partial || result.empty))) {
-    conditions.push(`inverted ${label} over a list or an incomplete alias (${values.join(', ')})`);
+    conditions.push(`inverted ${label} over a list or an incomplete address (${values.join(', ')})`);
     return { names: names.length > 0 ? names : values, negate: true };
   }
   if (names.length === 0) {
@@ -388,14 +407,17 @@ function portList(context, value, seen = new Set()) {
 }
 
 /** Protocol + destination port of a rule -> service references; problems go to `conditions`. */
-function resolveServices(context, protocol, port, conditions) {
+function resolveServices(context, protocol, port, family, conditions) {
   const proto = protocol.toLowerCase();
   if (!proto || proto === 'any') {
     if (port) conditions.push(`destination port ${port} without a TCP/UDP protocol`);
     return ['any'];
   }
-  if (proto === 'icmp') return [addService(context, 'icmp', { protocol: 'icmp', port_range: '' })];
-  if (proto === 'icmpv6' || proto === 'ipv6-icmp') return [addService(context, 'icmpv6', { protocol: 'icmp6', port_range: '' })];
+  const icmp = () => addService(context, 'icmp', { protocol: 'icmp', port_range: '' });
+  const icmp6 = () => addService(context, 'icmpv6', { protocol: 'icmp6', port_range: '' });
+  // pf reads "icmp" as ICMPv6 on the inet6 half of a rule.
+  if (proto === 'icmp') return family === 'inet6' ? [icmp6()] : family === 'inet46' ? [icmp(), icmp6()] : [icmp()];
+  if (proto === 'icmpv6' || proto === 'ipv6-icmp') return [icmp6()];
   if (!['tcp', 'udp', 'tcp/udp'].includes(proto)) {
     if (port || !Object.hasOwn(IP_PROTOCOLS, proto)) {
       conditions.push(`protocol: ${proto}`);
@@ -507,19 +529,24 @@ function buildPolicy(context, rule) {
   const { node } = rule;
   const conditions = [...(rule.conditions || [])];
   const notes = [];
+  const narrowed = [];
   const family = text(node.ipprotocol) || 'inet';
   const zones = resolveZones(context, rule, conditions, notes);
-  const source = resolveField(context, rule.source.values, rule.source.not, family, 'source', conditions, notes);
-  const destination = resolveField(context, rule.destination.values, rule.destination.not, family, 'destination', conditions, notes);
+  const source = resolveField(context, rule.source.values, rule.source.not, family, 'source', conditions, notes, narrowed);
+  const destination = resolveField(context, rule.destination.values, rule.destination.not, family, 'destination', conditions, notes, narrowed);
   // Excluding addresses only stays within one family when the other side pins the family.
   if (family !== 'inet46' && source.negate && destination.negate) conditions.push('source and destination both inverted');
   if (family !== 'inet46' && [source, destination].every((side) => !side.wildcard && side.names.every((name) => context.objects.get(name)?.type === 'fqdn'))) {
     conditions.push(`address family ${family} between two hostname lists`);
   }
   const protocol = text(node.protocol);
-  const services = resolveServices(context, protocol, rule.destination.port, conditions);
+  const services = resolveServices(context, protocol, rule.destination.port, family, conditions);
   if (rule.source.port) conditions.push(`source port: ${rule.source.port}`);
   for (const key of INEXPRESSIBLE) {
+    if (text(node[key])) conditions.push(`${key}: ${oneLine(node[key])}`);
+  }
+  // State limits only restrict what a pass rule admits.
+  for (const key of rule.action === 'pass' ? STATE_LIMITS : []) {
     if (text(node[key])) conditions.push(`${key}: ${oneLine(node[key])}`);
   }
   const action = ACTIONS.get(rule.action);
@@ -538,6 +565,7 @@ function buildPolicy(context, rule) {
     priority,
     conditions,
     notes,
+    narrowed,
     family,
     zones,
     policy: {
@@ -590,8 +618,15 @@ function finishPolicy(context, entry, policy, extraConditions = []) {
   if (entry.notes.length > 0 && !policy.disabled) {
     context.warn(element, `Rule "${policy.name}": ${unique(entry.notes).join('; ')}.`);
   }
-  if (conditions.length === 0 || policy.disabled) return policy;
   const deny = policy.action !== 'allow';
+  if (policy.disabled) return policy;
+  if (conditions.length === 0) {
+    if (deny && entry.narrowed.length > 0) {
+      context.warn(element, `Rule "${policy.name}" is a deny that matches less than in the source: ${unique(entry.narrowed).join('; ')}. A later allow may now pass this traffic.`,
+        'Add the missing addresses to the rule.');
+    }
+    return policy;
+  }
   context.warn(element,
     `Rule "${policy.name}" is deactivated; it cannot be expressed exactly: ${unique([...conditions, ...entry.notes]).join('; ')}.`
     + (deny ? ' It is a deny rule, so a later allow could now pass that traffic.' : ''),
@@ -678,12 +713,12 @@ function narrowsExemption(context, sources, destinations, singleDestination) {
 }
 
 /** NAT needs literal addresses: every value must expand to static, non-hostname objects. */
-function natAddresses(context, values, family) {
+function natAddresses(context, values, family, exemption = false) {
   if (values.length === 0 || values.includes('any')) return ['any'];
   const names = [];
   for (const value of values) {
     const result = resolveValue(context, value, family);
-    if (result.problem || result.missing || result.partial || result.empty) return null;
+    if (result.problem || result.missing || result.empty || (result.partial && (exemption || !result.unlisted))) return null;
     const alias = context.aliases.get(value);
     names.push(...(alias ? result.names.flatMap((name) => (name === value ? resolveAlias(context, value).leaves : [name])) : result.names));
   }
@@ -720,8 +755,8 @@ function parsePortForwards(root, context, filterRules) {
     const source = legacyEndpoint(node.source);
     const destination = legacyEndpoint(node.destination);
     const protocol = text(node.protocol).toLowerCase();
-    const sources = natAddresses(context, source.values, family);
-    const destinations = natAddresses(context, destination.values, family);
+    const sources = natAddresses(context, source.values, family, nordr);
+    const destinations = natAddresses(context, destination.values, family, nordr);
     const targetValue = text(node.target);
     const targets = nordr || !targetValue ? [] : natAddresses(context, [targetValue], family);
     const ports = destination.port ? portList(context, destination.port) : [null];
@@ -837,8 +872,8 @@ function parseOutboundNat(root, context) {
     const zones = enabledZones(context, list(node.interface));
     const family = text(node.ipprotocol) || 'inet';
     const noNat = flag(node, 'nonat');
-    const sources = natAddresses(context, source.values, family);
-    const destinations = natAddresses(context, destination.values, family);
+    const sources = natAddresses(context, source.values, family, noNat);
+    const destinations = natAddresses(context, destination.values, family, noNat);
     const protocol = text(node.protocol).toLowerCase();
     const ports = destination.port ? portList(context, destination.port) : [];
     const target = text(node.target);
@@ -854,7 +889,7 @@ function parseOutboundNat(root, context) {
     if (text(node.tagged)) problems.push('tag match');
     if (family === 'inet6' && sources?.includes('any') && destinations?.includes('any')) problems.push('IPv6-only rule with no IPv6 address to match');
     if (!['', 'any', 'tcp', 'udp'].includes(protocol)) problems.push(`protocol ${protocol}`);
-    if (!ports) problems.push('unknown destination port');
+    if (!ports || (destination.port && ports.length === 0)) problems.push('its destination port is unknown, disabled or empty');
     if (!targets || targets.includes('any')) problems.push('its translation address is not static');
     if (noNat && sources && destinations && narrowsExemption(context, sources, destinations, false)) problems.push('its address list is too large to exempt exactly');
     if (exemptionLost && !noNat) problems.push('an earlier NAT exemption could not be converted');

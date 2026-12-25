@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { XMLValidator } from 'fast-xml-parser';
 import { parseOpnsenseConfig } from '../src/parsers/opnsense-parser.js';
 import { detectVendor } from '../src/parsers/parser-utils.js';
 import { convertToSrxSetCommands } from '../src/converters/srx-converter.js';
@@ -325,5 +326,126 @@ describe('hostile input', () => {
     }).replace('<?xml version="1.0"?>', '')}`);
     expect(JSON.stringify(result.intermediateConfig)).not.toContain('EXPANDED');
     expect(policies(result)[0]).toMatchObject({ action: 'deny', disabled: true });
+  });
+});
+
+const FIRST_NOTICE = /later allow (may|could) now pass/;
+const objectOf = (result, name) => result.intermediateConfig.address_objects.find((object) => object.name === name);
+const warningsFor = (result, name) => result.warnings.map((warning) => warning.message).filter((message) => message.includes(`"${name}"`)).join('\n');
+
+describe('review: never broader than the source', () => {
+  it.each([['first', true], ['last', false]])('keeps generated alias members apart from a user alias of that name (%s)', (_, userFirst) => {
+    const user = alias('web_1', 'network', '0.0.0.0/0');
+    const group = alias('web', 'host', '192.0.2.10\n192.0.2.11');
+    const result = parse({ aliases: userFirst ? user + group : group + user, mvc: rule('r', { destination_net: 'web' }) });
+    const members = result.intermediateConfig.address_groups.find((item) => item.name === 'web').members;
+    expect(members.map((name) => objectOf(result, name).value)).toEqual(['192.0.2.10/32', '192.0.2.11/32']);
+    expect(objectOf(result, 'web_1').value).toBe('0.0.0.0/0');
+  });
+
+  it('keeps an interface macro apart from an alias of the same object name', () => {
+    const result = parse({ aliases: alias('__lan_network', 'network', '0.0.0.0/0'), mvc: rule('r', { source_net: 'lan' }) });
+    const [source] = policy(result, 'r').src_addresses;
+    expect(objectOf(result, source).value).toBe('192.168.10.0/24');
+  });
+
+  it.each([['disabled', alias('mail', 'port', '25', 0)], ['empty', alias('mail', 'port', '')], ['missing', '']])(
+    'does not convert an outbound NAT rule whose port alias is %s', (_, aliases) => {
+      const nat = '<outbound><mode>hybrid</mode><rule><interface>wan</interface><nonat>1</nonat><protocol>tcp</protocol><source><network>lan</network></source><destination><any/></destination><dstport>mail</dstport><descr>exempt</descr></rule></outbound>';
+      const result = parse({ aliases, nat });
+      expect(result.intermediateConfig.nat_rules).toEqual([]);
+      expect(warningsFor(result, 'exempt')).toMatch(/not converted.*port/);
+      expect(messages(result)).toMatch(/Automatic outbound NAT was not converted/);
+    });
+
+  it('matches ICMPv6 for inet6 and both ICMP families for inet46', () => {
+    const result = parse({
+      mvc: rule('v6', { action: 'block', protocol: 'ICMP', ipprotocol: 'inet6' })
+        + rule('both', { sequence: 2, action: 'block', protocol: 'icmp', ipprotocol: 'inet46' }),
+    });
+    expect(policy(result, 'v6').services).toEqual(['icmpv6']);
+    expect(policy(result, 'both').services).toEqual(['icmp', 'icmpv6']);
+    expect(setOutput(result).join('\n')).toContain('protocol icmp6');
+  });
+
+  it.each(['max', 'max-src-conn', 'max-src-nodes', 'max-src-states', 'max-src-conn-rate', 'max-src-conn-rates', 'overload'])(
+    'deactivates a pass rule limited by %s, but not a block rule', (key) => {
+      const result = parse({ mvc: rule('p', { [key]: 5 }) + rule('b', { sequence: 2, action: 'block', [key]: 5 }) });
+      expect(policy(result, 'p').disabled).toBe(true);
+      expect(policy(result, 'b').disabled).toBe(false);
+    });
+
+  it('says so when a deny matches less because an alias member is not converted', () => {
+    const result = parse({ aliases: alias('bad', 'host', '192.0.2.66\nserver1'), mvc: rule('blk', { action: 'block', source_net: 'bad' }) });
+    expect(policy(result, 'blk').disabled).toBe(false);
+    expect(warningsFor(result, 'blk')).toMatch(FIRST_NOTICE);
+  });
+
+  const tracked = INTERFACES.replace('<subnet>24</subnet></lan>', '<subnet>24</subnet><ipaddrv6>track6</ipaddrv6></lan>');
+  const vip = '<virtualip><vip><mode>ipalias</mode><interface>lan</interface><subnet>192.168.11.1</subnet><subnet_bits>24</subnet_bits></vip></virtualip>';
+  it.each([
+    ['a tracked IPv6 address', { interfaces: tracked }, 'inet46', 'lanip'],
+    ['an IP alias', { extra: vip }, 'inet', 'lanip'],
+    ['an IP alias network', { extra: vip }, 'inet', 'lan'],
+  ])('says so when a deny on an interface macro misses %s', (_, parts, ipprotocol, macro) => {
+    const result = parse({ ...parts, mvc: rule('blk', { action: 'block', ipprotocol, destination_net: macro }) });
+    expect(warningsFor(result, 'blk')).toMatch(FIRST_NOTICE);
+  });
+
+  it('does not convert a NAT exemption for an interface network with an IP alias', () => {
+    const nat = '<outbound><mode>hybrid</mode><rule><interface>wan</interface><nonat>1</nonat><source><network>lan</network></source><destination><any/></destination><descr>exempt</descr></rule></outbound>';
+    const result = parse({ nat, extra: vip });
+    expect(result.intermediateConfig.nat_rules).toEqual([]);
+  });
+
+  it('splits interface group members the way pf does', () => {
+    const result = parse({
+      extra: '<ifgroups><ifgroupentry><ifname>inside</ifname><members>lan opt1</members></ifgroupentry></ifgroups>',
+      mvc: rule('r', { interface: 'inside' }),
+    });
+    expect(policy(result, 'r').src_zones).toEqual(['lan', 'opt1']);
+  });
+});
+
+describe('review: safeguards', () => {
+  it('writes a deactivated rule as deactivate in set and inactive in XML', () => {
+    const result = parse({ mvc: rule('off', { tagged: 'x' }) });
+    expect(setOutput(result).join('\n')).toMatch(/deactivate security policies .*policy off/);
+    expect(xmlOutput(result)).toMatch(/<policy inactive="inactive">\s*<name>off<\/name>/);
+  });
+
+  it('deactivates an inverted interface list', () => {
+    const result = parse({ mvc: rule('r', { interfacenot: 1 }) });
+    expect(policy(result, 'r').disabled).toBe(true);
+    expect(warningsFor(result, 'r')).toMatch(/inverted interface list/);
+  });
+
+  it('deactivates a rule with both sides inverted', () => {
+    const result = parse({
+      aliases: alias('one', 'host', '192.0.2.1') + alias('two', 'host', '192.0.2.2'),
+      mvc: rule('r', { source_net: 'one', source_not: 1, destination_net: 'two', destination_not: 1 }),
+    });
+    expect(warningsFor(result, 'r')).toMatch(/both inverted/);
+  });
+
+  it('says that policy routing through a gateway is not converted', () => {
+    expect(warningsFor(parse({ mvc: rule('r', { gateway: 'WAN_GW' }) }), 'r')).toMatch(/routing is not converted/);
+  });
+
+  it('does not exempt an address list too large for one SRX rule', () => {
+    const hosts = Array.from({ length: 9 }, (_, index) => `192.0.2.${index + 1}`).join('\n');
+    const nat = '<outbound><mode>hybrid</mode><rule><interface>wan</interface><nonat>1</nonat><source><address>many</address></source><destination><any/></destination><descr>exempt</descr></rule></outbound>';
+    const result = parse({ aliases: alias('many', 'host', hosts), nat });
+    expect(result.intermediateConfig.nat_rules).toEqual([]);
+    expect(warningsFor(result, 'exempt')).toMatch(/too large/);
+  });
+
+  it('writes well-formed XML for geography, dynamic and wildcard objects', () => {
+    const result = parse({
+      aliases: alias('geo', 'geoip', 'NL') + alias('feed', 'urltable', 'https://example.com/list'),
+      mvc: rule('g', { source_net: 'geo', destination_net: 'feed' }),
+    });
+    result.intermediateConfig.address_objects.push({ name: 'wild', type: 'wildcard', value: '192.0.2.1/0.0.0.255', ip_version: 'v4' });
+    expect(XMLValidator.validate(xmlOutput(result))).toBe(true);
   });
 });
