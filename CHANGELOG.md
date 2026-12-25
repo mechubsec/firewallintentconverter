@@ -194,6 +194,16 @@ OPNsense import has not been checked against a real firewall either.
   Objects.
 
 ### Known limitations
+- **Source ports can be lost, so a converted policy can allow more than the
+  source.** There is no warning, and earlier versions do the same. Check every rule
+  that limits the source port:
+  - PAN-OS, FortiGate and ASA: a service with a source port becomes a predefined
+    application, such as `junos-https` for TCP 443, and then allows any source port
+  - SRX: a custom application loses its `source-port`
+  - Azure: the source port ends up in the destination ports. Source port 5000 to
+    port 8080 becomes ports 5000-8080
+- XML output for AWS, Azure and GCP stops with an error, or uses applications that it
+  does not define. Use set commands for these.
 - Domain names, e-mail addresses and BGP AS numbers are hidden but not restored
   in the output, so check `dns-name` and AS number lines.
 - Some configs stop with an error and give no output, as in earlier versions. 13
@@ -203,8 +213,7 @@ OPNsense import has not been checked against a real firewall either.
   - SRX and Huawei configs with a schedule that gives seconds (`08:00:00`)
   - SRX configs with logical systems that use the same zone name, if you keep them
     as a single config instead of splitting them
-  - AWS, Azure and GCP configs with a custom port, for XML output only; set
-    commands work
+  - AWS, Azure and GCP configs with a custom port, for XML output
 
 ## [1.4.1] - 2026-11-12
 
