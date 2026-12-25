@@ -54,6 +54,12 @@ describe('Check Point inline layers', () => {
     expect(policies.map(policy => `${policy.disabled ? 'OFF' : 'on'} ${policy.name}`)).toEqual([...expected, 'on later']);
   });
 
+  it('keeps the rules of a disabled parent disabled', () => {
+    const policies = parse([rule({ uid: 'p', name: 'parent', source: ['netA'], action: 'inn', 'inline-layer': 'lay', enabled: false })],
+      [layer([rule({ uid: 'c', name: 'child', destination: ['hC'], action: 'acc' })])]);
+    expect(policies.map(policy => [policy.name, policy.disabled])).toEqual([['child', true], ['parent cleanup', true]]);
+  });
+
   it('denies an unresolved action instead of allowing', () => {
     const policies = parse([rule({ uid: 'u', name: 'u', source: ['netA'], action: 'zzz-unknown' })]);
     expect(policies[0].action).toBe('deny');
