@@ -9,40 +9,17 @@ const roundtrip = (text, otherTables) => {
   const { text: restored, unresolved } = restoreSanitized(result.sanitizedText, result.replacements);
   return { ...result, restored, unresolved };
 };
-const NAME_LOSSES = {
-  medium: [
-    'set security nat destination pool dnat-pool-inbound-nat-web address 192.168.100.10/32',
-    'set security nat destination pool dnat-pool-inbound-nat-web address port 443',
-    'set security nat destination rule-set untrust-to-untrust rule inbound-nat-web match destination-address 192.168.100.10/32',
-    'set security nat destination rule-set untrust-to-untrust rule inbound-nat-web then destination-nat pool dnat-pool-inbound-nat-web',
-  ],
-  complex: [
-    'set security address-book global address cdn-external dns-name cdn.acmecorp.example.com',
-    'set security policies global policy block-threat-feeds match source-address any',
-    'set security policies global policy dmz-outbound-updates then permit application-services security-intelligence-policy secIntel-policy',
-    'set security policies global policy old-test-rule then permit application-services security-intelligence-policy secIntel-policy',
-    'set security policies global policy outbound-web then permit application-services security-intelligence-policy secIntel-policy',
-    'set security policies global policy trust-to-dns then permit application-services security-intelligence-policy secIntel-policy',
-  ],
+// Domain names and e-mail addresses are hidden but not restored.
+const NOT_RESTORED = {
+  complex: ['set security address-book global address cdn-external dns-name cdn.acmecorp.example.com'],
   edgeCases: [
     'set security address-book global address cdn-edge dns-name edge.cdn.example.com',
     'set security address-book global address cloud-api dns-name api.cloudservice.example.com',
   ],
   realworld: [
-    'set firewall family inet filter PBF-FILTER term guest-wifi-isp2 from source-address 10.10.10.0/24',
     'set security address-book global address Cloud-Panorama dns-name panorama.mgmt.example.com',
     'set security address-book global address ldap-mfa.idp.example.com dns-name ldap-mfa.idp.example.com',
     'set security address-book global address ldap.idp.example.com dns-name ldap.idp.example.com',
-    'set security nat destination pool dnat-pool-NAT-WebApp-Inbound address 192.168.0.8/32',
-    'set security nat destination rule-set Internet-Side-to-Internet-Side rule NAT-WebApp-Inbound match destination-address 198.51.100.10/32',
-    'set security nat destination rule-set Internet-Side-to-Internet-Side rule NAT-WebApp-Inbound then destination-nat pool dnat-pool-NAT-WebApp-Inbound',
-    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-http',
-    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-https',
-    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-icmp-all',
-    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-ping',
-    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-ssh',
-    'set security policies global policy DROP-Inbound-Bulletproof-High-Risk match source-address any',
-    'set security policies global policy DROP-Outbound-Bulletproof-High-Risk match destination-address any',
   ],
   gcp_fw_complex: [
     'set security policies global policy prod-allow-backend-to-cloudsql-sa match destination-address sa-cloudsql-sa',
@@ -536,9 +513,7 @@ describe('bundled samples: the whole sanitizer', () => {
     const expected = comparable(await convert(sampleText(name)));
     const restored = comparable(result.text);
     expect(result.unresolved).toEqual([]);
-    // Lines missing for reasons outside address mapping: object names that do not reach
-    // every reference, and domains and e-mail addresses, which are not restored.
-    expect(expected.filter(line => !restored.includes(line))).toEqual(NAME_LOSSES[name] || []);
+    expect(expected.filter(line => !restored.includes(line))).toEqual(NOT_RESTORED[name] || []);
     const addresses = lines => new Set(lines.join('\n').match(/\d+\.\d+\.\d+\.\d+(\/\d+)?/g));
     expect([...addresses(restored)].filter(address => !addresses(expected).has(address))).toEqual([]);
   });
