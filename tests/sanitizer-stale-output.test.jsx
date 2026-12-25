@@ -171,6 +171,13 @@ it('a loaded merge project parses its hidden slot without hiding it again', asyn
   expect(store.state.merge.configSlots[0].sanitizationTable).toEqual(before.sanitizationTable);
 });
 
+it('a loaded slot not marked as hidden may not reuse its table', async () => {
+  await merging();
+  store.state.merge = merge.mergeReducer(store.state.merge, { type: 'UPDATE_SLOT', index: 0, slot: { interfaceMappings: {} } });
+  await saveAndLoad();
+  expect(store.state.merge.configSlots.map(saved => saved.hiddenText)).toEqual([null, store.state.merge.configSlots[1].configText]);
+});
+
 describe('a project saved by an earlier version', () => {
   const LEGACY = [{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }];
   const hidden = line('10.0.0.1');
@@ -190,11 +197,12 @@ describe('a project saved by an earlier version', () => {
     expect(exported().problem).toMatch(/earlier version/);
   });
 
-  it('parses its pasted original normally', async () => {
-    paste(line('192.168.7.7'));
+  // The second original holds an address that happens to look like one of the old placeholders.
+  it.each([[line('192.168.7.7')], [`${line('192.168.7.7')}\n${line('10.0.0.1')}`]])('parses its pasted original normally: %s', async (original) => {
+    paste(original);
     await parse();
     convert();
-    expect(exported()).toMatchObject({ problem: null, text: line('192.168.7.7') });
+    expect(exported()).toMatchObject({ problem: null, text: original });
   });
 });
 
