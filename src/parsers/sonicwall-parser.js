@@ -94,7 +94,7 @@ function parseJsonFormat(text, warnings) {
   const serviceGroups = parseJsonServiceGroups(config, warnings);
   const securityPolicies = parseJsonAccessRules(config, warnings);
   const natRules = parseJsonNatPolicies(config, warnings);
-  const staticRoutes = parseJsonRoutePolicies(config, warnings);
+  const staticRoutes = parseJsonRoutePolicies(config, addressObjects, warnings);
 
   // Normalize interfaces to standard schema
   const normalizedInterfaces = interfaces.map(iface => ({
@@ -227,11 +227,11 @@ function parseJsonZones(config, warnings) {
  */
 function parseJsonInterfaces(config, warnings) {
   const interfaces = [];
-  const rawInterfaces = safeArray(config.interfaces?.ipv4);
+  const rawInterfaces = familyItems(config.interfaces, 'ipv4');
 
   // Build IPv6 lookup from config.interfaces.ipv6 if present
   const ipv6Map = {};
-  const rawIpv6 = safeArray(config.interfaces?.ipv6);
+  const rawIpv6 = familyItems(config.interfaces, 'ipv6');
   for (const iface6 of rawIpv6) {
     const name = iface6.name || '';
     if (!name) continue;
@@ -260,14 +260,14 @@ function parseJsonInterfaces(config, warnings) {
     }
 
     // Determine zone from interface config
-    const zone = iface.zone || '';
+    const zone = iface.zone || iface.ip_assignment?.zone || '';
 
     interfaces.push({
       name,
       ip,
       ipv6: ipv6Map[name] || '',
       zone,
-      enabled: iface.enabled !== false,
+      enabled: iface.enabled !== false && iface.shutdown_port !== true,
       comment: iface.comment || iface.description || '',
       vlan: iface.vlan || '',
     });
@@ -286,10 +286,10 @@ function parseJsonInterfaces(config, warnings) {
  */
 function parseJsonAddressObjects(config, warnings) {
   const objects = [];
-  const addrObjs = config.address_objects || {};
+  const addrObjs = config.address_objects;
 
   // IPv4 address objects
-  const ipv4Objs = safeArray(addrObjs.ipv4);
+  const ipv4Objs = familyItems(addrObjs, 'ipv4');
   for (const obj of ipv4Objs) {
     const name = obj.name || '';
     if (!name) continue;
@@ -302,12 +302,12 @@ function parseJsonAddressObjects(config, warnings) {
         description: obj.description || '',
         tags: [],
       });
-    } else if (obj.network && obj.network.ip) {
+    } else if (obj.network && (obj.network.subnet || obj.network.ip)) {
       const cidr = swMaskToCidr(obj.network.mask || '255.255.255.255');
       objects.push({
         name,
         type: 'network',
-        value: `${obj.network.ip}/${cidr}`,
+        value: `${obj.network.subnet || obj.network.ip}/${cidr}`,
         description: obj.description || '',
         tags: [],
       });
@@ -323,7 +323,7 @@ function parseJsonAddressObjects(config, warnings) {
   }
 
   // IPv6 address objects (if present)
-  const ipv6Objs = safeArray(addrObjs.ipv6);
+  const ipv6Objs = familyItems(addrObjs, 'ipv6');
   for (const obj of ipv6Objs) {
     const name = obj.name || '';
     if (!name) continue;
@@ -336,12 +336,12 @@ function parseJsonAddressObjects(config, warnings) {
         description: obj.description || '',
         tags: [],
       });
-    } else if (obj.network && obj.network.ip) {
-      const prefix = obj.network.prefix || '128';
+    } else if (obj.network && (obj.network.subnet || obj.network.ip)) {
+      const prefix = String(obj.network.mask || obj.network.prefix || '128').replace(/^\//, '');
       objects.push({
         name,
         type: 'network',
-        value: `${obj.network.ip}/${prefix}`,
+        value: `${obj.network.subnet || obj.network.ip}/${prefix}`,
         description: obj.description || '',
         tags: [],
       });
@@ -349,7 +349,7 @@ function parseJsonAddressObjects(config, warnings) {
   }
 
   // FQDN address objects
-  const fqdnObjs = safeArray(addrObjs.fqdn);
+  const fqdnObjs = familyItems(addrObjs, 'fqdn');
   for (const obj of fqdnObjs) {
     const name = obj.name || '';
     if (!name) continue;
@@ -373,7 +373,7 @@ function parseJsonAddressObjects(config, warnings) {
   }
 
   // MAC address objects - skip with warning
-  const macObjs = safeArray(addrObjs.mac);
+  const macObjs = familyItems(addrObjs, 'mac');
   for (const obj of macObjs) {
     const name = obj.name || '';
     if (!name) continue;
@@ -381,7 +381,7 @@ function parseJsonAddressObjects(config, warnings) {
     warnings.push(createWarning(
       'warning',
       `address/${name}`,
-      `MAC address object "${name}" (${obj.mac_address || ''}) skipped - SRX does not support MAC-based address objects`,
+      `MAC address object "${name}" (${obj.address || obj.mac_address || ''}) skipped - SRX does not support MAC-based address objects`,
       'Replace with IP-based address object or remove rules referencing this object'
     ));
   }
@@ -400,9 +400,9 @@ function parseJsonAddressObjects(config, warnings) {
  */
 function parseJsonAddressGroups(config, warnings) {
   const groups = [];
-  const addrGroups = config.address_groups || {};
+  const addrGroups = config.address_groups;
 
-  const ipv4Groups = safeArray(addrGroups.ipv4);
+  const ipv4Groups = familyItems(addrGroups, 'ipv4');
   for (const grp of ipv4Groups) {
     const name = grp.name || '';
     if (!name) continue;
@@ -440,7 +440,7 @@ function parseJsonAddressGroups(config, warnings) {
   }
 
   // IPv6 groups (if present)
-  const ipv6Groups = safeArray(addrGroups.ipv6);
+  const ipv6Groups = familyItems(addrGroups, 'ipv6');
   for (const grp of ipv6Groups) {
     const name = grp.name || '';
     if (!name) continue;
@@ -544,11 +544,11 @@ function parseJsonServiceGroups(config, warnings) {
  */
 function parseJsonAccessRules(config, warnings) {
   const policies = [];
-  const accessRules = config.access_rules || {};
+  const accessRules = config.access_rules ?? config.access_rule;
   let ruleIndex = 1;
 
-  const ipv4Rules = safeArray(accessRules.ipv4);
-  const ipv6Rules = safeArray(accessRules.ipv6);
+  const ipv4Rules = familyItems(accessRules, 'ipv4');
+  const ipv6Rules = familyItems(accessRules, 'ipv6');
   const allRules = [...ipv4Rules, ...ipv6Rules];
 
   // Sort by priority if available
@@ -599,7 +599,7 @@ function parseJsonAccessRules(config, warnings) {
     const priority = rule.priority?.manual ?? rule.priority?.auto ?? null;
 
     // Enabled state
-    const enabled = rule.enabled !== false;
+    const enabled = rule.enable !== false && rule.enabled !== false;
 
     // DPI
     const dpiEnabled = rule.dpi === true;
@@ -665,11 +665,11 @@ function parseJsonAccessRules(config, warnings) {
  */
 function parseJsonNatPolicies(config, warnings) {
   const natRules = [];
-  const natPolicies = config.nat_policies || {};
+  const natPolicies = config.nat_policies;
   let ruleIndex = 1;
 
-  const ipv4Rules = safeArray(natPolicies.ipv4);
-  const ipv6Rules = safeArray(natPolicies.ipv6);
+  const ipv4Rules = familyItems(natPolicies, 'ipv4');
+  const ipv6Rules = familyItems(natPolicies, 'ipv6');
   const allRules = [...ipv4Rules, ...ipv6Rules];
 
   for (const rule of allRules) {
@@ -756,26 +756,45 @@ function parseJsonNatPolicies(config, warnings) {
 
 /**
  * Parses route policies (static routes) from SonicWall JSON export.
+ * Address-object references are resolved to literals. A route policy that also
+ * matches on source or service is skipped: a static route would take more traffic.
  */
-function parseJsonRoutePolicies(config, warnings) {
+function parseJsonRoutePolicies(config, addressObjects, warnings) {
   const routes = [];
-  const routePolicies = config.route_policies || {};
-  const ipv4Routes = safeArray(routePolicies.ipv4);
+  const routePolicies = familyItems(config.route_policies, 'ipv4');
+  const values = new Map(addressObjects.map(obj => [obj.name, obj.value]));
+  const isAny = field => !field || field === 'any' || field.any === true;
+  // Returns a literal ("a.b.c.d" or "a.b.c.d/len") or null when the reference cannot be resolved.
+  const literal = field => {
+    if (typeof field === 'string') return field;
+    if (typeof field?.host === 'string') return field.host;
+    const value = values.get(field?.name);
+    return value && /^[0-9a-fA-F:.]+\/\d+$/.test(value) ? value : null;
+  };
 
-  for (const route of ipv4Routes) {
-    const dest = route.destination?.name || route.destination || '0.0.0.0';
-    const mask = route.mask?.name || route.mask || '0.0.0.0';
-    const gateway = route.gateway || '';
+  for (const [routeIndex, route] of routePolicies.entries()) {
     const iface = route.interface || '';
-    const metric = route.metric || 1;
+    const label = route.name || route.comment || `${iface || 'route'} #${routeIndex + 1}`;
+    const target = route.destination ? literal(route.destination) : '0.0.0.0';
+    const nextHop = route.gateway ? literal(route.gateway) : '';
+    let reason = '';
+    if (!isAny(route.source) || !isAny(route.service)) reason = 'it also matches on source or service';
+    else if (target === null) reason = 'its destination is not a single host or network object';
+    else if (nextHop === null) reason = 'its gateway is not a host address';
+    if (reason) {
+      warnings.push(createWarning('warning', `route/${label}`,
+        `Route policy "${label}" skipped: ${reason}`, 'Add this route (or filter-based forwarding) by hand'));
+      continue;
+    }
 
-    const cidr = swMaskToCidr(mask);
-    const destination = `${dest}/${cidr}`;
+    const mask = route.mask?.name || route.mask || '0.0.0.0';
+    const destination = target.includes('/') ? target : `${target}/${swMaskToCidr(mask)}`;
+    const metric = route.metric || 1;
 
     routes.push({
       name: `${iface || 'route'}-${routes.length + 1}`,
       destination,
-      next_hop: gateway,
+      next_hop: nextHop.split('/')[0],
       next_hop_type: 'ip-address',
       interface: iface,
       metric,
@@ -1345,6 +1364,21 @@ function safeArray(value) {
 }
 
 /**
+ * Returns one address family's items from either layout: the SonicOS API's
+ * `[{ ipv4: {...} }]` array (unwrapped items count as ipv4) or `{ ipv4: [...] }`.
+ */
+function familyItems(section, family) {
+  if (!Array.isArray(section)) return safeArray(section?.[family]);
+  return section.flatMap(item => {
+    if (!item) return [];
+    const keys = Object.keys(item);
+    const wrapped = keys.length === 1 && ['ipv4', 'ipv6', 'mac', 'fqdn'].includes(keys[0]);
+    if (wrapped) return keys[0] === family ? safeArray(item[family]) : [];
+    return family === 'ipv4' ? [item] : [];
+  });
+}
+
+/**
  * Removes surrounding double quotes from a string.
  */
 function unquote(s) {
@@ -1472,9 +1506,8 @@ function parseSonicwallLagInterfaces(config, warnings) {
   // Strategy 2: Check interface objects for lag/aggregate type
   const ifaceSections = config.interfaces || {};
   const allIfaces = [
-    ...(Array.isArray(ifaceSections.ipv4) ? ifaceSections.ipv4 : []),
-    ...(Array.isArray(ifaceSections.ipv6) ? ifaceSections.ipv6 : []),
-    ...(Array.isArray(ifaceSections) ? ifaceSections : []),
+    ...familyItems(ifaceSections, 'ipv4'),
+    ...familyItems(ifaceSections, 'ipv6'),
   ];
 
   for (const iface of allIfaces) {
