@@ -1048,6 +1048,9 @@ function parseApplications(tree, warnings) {
       port = extractStringValue(data['destination-port']) || Object.keys(data['destination-port']).filter(k => !k.startsWith('_'))[0] || '';
     }
 
+    // parseServiceObjects already owns these; a second definition of one name stops the conversion.
+    if (protocol || port) continue;
+
     apps.push({
       name,
       protocol,
