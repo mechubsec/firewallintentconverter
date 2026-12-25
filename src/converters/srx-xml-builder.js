@@ -1599,11 +1599,15 @@ function resolveApps(applications, services, warnings, policyName, appGroups = [
       mapSingleApp(app, `security_policies[${policyIndex}].applications[${appIndex}]`);
     }
   }
+  // An "all services" name (FortiGate ALL) resolves to any, which must not replace the named applications
+  const applicationsRestrict = resolved.length > 0 && !applications.includes('any');
   if (services && services.length > 0) {
     for (let serviceIndex = 0; serviceIndex < services.length; serviceIndex += 1) {
       const svc = services[serviceIndex];
       if (svc === 'application-default' || svc === 'any' || svc === 'service-set') continue;
-      resolved.push(identifierNames.reference(`security_policies[${policyIndex}].services[${serviceIndex}]`));
+      const serviceName = identifierNames.reference(`security_policies[${policyIndex}].services[${serviceIndex}]`);
+      if (serviceName === 'any' && applicationsRestrict) continue;
+      resolved.push(serviceName);
     }
   }
   if (resolved.includes('any')) return ['any'];

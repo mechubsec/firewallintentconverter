@@ -18,6 +18,12 @@ All notable changes to this project will be documented in this file.
 - `any-ipv4` and `any-ipv6` policy addresses are no longer reported as
   undefined references.
 
+### Security
+- A rule with both an application and the FortiGate service `ALL` converted to
+  an active permit for application any. The application is now kept, and the
+  rule is deactivated when the application has no Junos equivalent. Re-export
+  FortiGate policies that set an `application-list` (#191).
+
 ## [1.4.1] - 2026-11-12
 
 ### Security

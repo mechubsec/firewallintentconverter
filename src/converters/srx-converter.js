@@ -2158,6 +2158,9 @@ function resolveApplications(applications, services, warnings, policyName, appGr
     }
   }
 
+  // An "all services" name (FortiGate ALL) resolves to any, which must not replace the named applications
+  const applicationsRestrict = resolved.length > 0 && !applications.includes('any');
+
   // Handle explicit service references (not "application-default")
   if (services && services.length > 0) {
     for (let serviceIndex = 0; serviceIndex < services.length; serviceIndex += 1) {
@@ -2168,6 +2171,7 @@ function resolveApplications(applications, services, warnings, policyName, appGr
       if (svc === 'service-set') continue;
       const referencePath = identifierPath(`security_policies[${policyIndex}].services[${serviceIndex}]`);
       const serviceName = identifiers.nameForReference(referencePath);
+      if (serviceName === 'any' && applicationsRestrict) continue;
       resolved.push(serviceName);
       const mappingEntry = identifiers.mapping.entries.find(entry => (
         entry.referencePaths.includes(referencePath)
