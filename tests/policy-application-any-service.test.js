@@ -14,9 +14,9 @@ const basePolicy = {
   negate_source: false, negate_destination: false, applications: ['any'], services: ['any'], disabled: false,
 };
 
-function buildConfig(policy) {
+function buildConfig(policy, vendor = 'paloalto') {
   return {
-    metadata: { source_vendor: 'paloalto' },
+    metadata: { source_vendor: vendor },
     zones: [{ name: 'lan', interfaces: [] }, { name: 'wan', interfaces: [] }],
     address_objects: [], address_groups: [], service_objects: [], service_groups: [], applications: [],
     security_policies: [{ ...basePolicy, ...policy }],
@@ -73,6 +73,34 @@ describe('application any with specific services', () => {
     }])).intermediateConfig;
     expect(config.security_policies[0].applications).toEqual(['any']);
     expectBoth(config, ['tcp-22'], 'allow-ssh');
+  });
+});
+
+describe('named application with an all-services entry (#191)', () => {
+  const fortigate = policy => buildConfig(policy, 'fortigate');
+  const isActive = config => ({
+    set: !convertToSrxSetCommands(structuredClone(config), {}, null, {}).commands.some(line => /^deactivate .* policy pol$/.test(line)),
+    xml: !/<policy inactive="inactive">\s*<name>pol</.test(buildSrxXml(structuredClone(config)).xml),
+  });
+
+  it.each([[['ALL']], [['ALL', 'HTTPS']], [['HTTPS', 'ALL']]])('deactivates an unmapped application with services %j', (services) => {
+    const config = fortigate({ applications: ['example-apps'], services });
+    const expected = services.length > 1 ? ['example-apps-UNMAPPED', 'junos-https'] : ['example-apps-UNMAPPED'];
+    expectBoth(config, expected);
+    expect(isActive(config)).toEqual({ set: false, xml: false });
+    expect(convertToSrxSetCommands(structuredClone(config), {}, null, {}).commands).toContain('#   inactive (unmapped application): 1');
+  });
+
+  it('keeps a mapped application instead of widening it to any', () => {
+    const config = fortigate({ applications: ['ssh'], services: ['ALL'] });
+    expectBoth(config, ['junos-ssh']);
+    expect(isActive(config)).toEqual({ set: true, xml: true });
+  });
+
+  it.each([[[], ['ALL']], [[], ['HTTPS', 'ALL']], [['any'], ['ALL']], [['any', 'ssh'], ['ALL']]])('stays any for applications %j and services %j', (applications, services) => {
+    const config = fortigate({ applications, services });
+    expectBoth(config, ['any']);
+    expect(isActive(config)).toEqual({ set: true, xml: true });
   });
 });
 
