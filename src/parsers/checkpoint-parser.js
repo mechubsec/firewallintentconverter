@@ -1412,6 +1412,12 @@ function parseNatRulebase(configJson, uidMap, autoNatRows, warnings) {
     natRules.push(...resolveDirectionalStaticNat(built, warnings, uidMap));
   }
 
+  if (natRules.some(rule => rule.translated_src?.type === 'no-nat') && natRules.some(rule => rule.type !== 'source')) {
+    warnings.push(createWarning('warning', 'nat',
+      'No-NAT rules are converted to source-nat off; Junos still applies static and destination NAT to that traffic',
+      'Check that no static or destination NAT rule matches the exempted traffic'));
+  }
+
   if (natRules.length > 0) {
     warnings.push(createWarning('info', 'nat',
       `Parsed ${natRules.length} NAT rule(s) from Check Point config`,
@@ -1442,6 +1448,28 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
     .sort((left, right) => rank(left) - rank(right));
   const takenNames = new Set([...uidMap.values()].map(obj => obj.name));
 
+  const addTranslatedObject = (obj, address) => {
+    const uid = `${obj.uid}#auto-nat`;
+    if (uidMap.has(uid)) return uid;
+    let name = `${obj.name}-nat`;
+    while (takenNames.has(name)) name += '-nat';
+    takenNames.add(name);
+    uidMap.set(uid, obj['nat-settings'].method === 'static' && obj.type === 'network'
+      ? { uid, type: 'network', name, subnet4: address, 'mask-length4': obj['mask-length4'] }
+      : { uid, type: 'host', name, 'ipv4-address': address });
+    return uid;
+  };
+
+  // An automatic hide row may show the object itself as translated source; the real
+  // translation is then in the object's nat-settings.
+  for (const row of listed) {
+    const source = resolveUid(row['original-source'], uidMap);
+    const settings = source?.['nat-settings'];
+    if (row.method !== 'hide' || !settings || extractUidString(row['translated-source']) !== source.uid) continue;
+    if (settings['hide-behind'] === 'gateway') row._behindGateway = true;
+    else if (settings['ipv4-address']) row['translated-source'] = addTranslatedObject(source, settings['ipv4-address']);
+  }
+
   const rows = [];
   for (const obj of natted) {
     const settings = obj['nat-settings'];
@@ -1461,22 +1489,21 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
       continue;
     }
 
-    let translated = null;
-    if (!behindGateway) {
-      translated = `${obj.uid}#auto-nat`;
-      let name = `${obj.name}-nat`;
-      while (takenNames.has(name)) name += '-nat';
-      takenNames.add(name);
-      uidMap.set(translated, settings.method === 'static' && obj.type === 'network'
-        ? { uid: translated, type: 'network', name, subnet4: address, 'mask-length4': obj['mask-length4'] }
-        : { uid: translated, type: 'host', name, 'ipv4-address': address });
-    }
+    const translated = behindGateway ? null : addTranslatedObject(obj, address);
     const row = {
       type: 'nat-rule', name: `auto-${obj.name}`, method: settings.method, comments: `Automatic NAT of ${obj.name}`,
       'original-source': obj.uid, 'original-destination': 'any', 'original-service': 'any',
       'translated-source': translated || obj.uid, 'translated-destination': 'any', 'translated-service': 'any',
       _behindGateway: behindGateway,
     };
+    // Check Point does not hide traffic that stays inside the hidden network or range
+    if (settings.method === 'hide' && obj.type !== 'host') {
+      rows.push({
+        ...row, name: `auto-${obj.name}-intranet`, 'original-destination': obj.uid,
+        'translated-source': 'Original', 'translated-destination': 'Original', 'translated-service': 'Original',
+        _behindGateway: false,
+      });
+    }
     rows.push(row);
     if (settings.method === 'static') {
       rows.push({
@@ -1485,6 +1512,13 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
         'translated-source': 'any', 'translated-destination': obj.uid,
       });
     }
+  }
+  if (rows.length > 0 && flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase)
+    .some(row => row['auto-generated'] === false)) {
+    warnings.push(createWarning('warning', 'nat/auto',
+      'Automatic NAT built from object settings is placed after the listed manual rules; on Check Point, '
+        + 'manual rules below the automatic section come after it',
+      'Check the NAT rule order'));
   }
   return rows;
 }
@@ -1818,6 +1852,26 @@ function resolveDirectionalStaticNat(rules, warnings, uidMap) {
   return converted.filter(Boolean);
 }
 
+/** Lists the parts of a NAT rule's original match and scope that the converted rule would lose. */
+function unexpressedNatConditions(rule, uidMap) {
+  const reasons = [];
+  // Installed on specific gateways only: converting it would translate traffic on every gateway
+  const gateways = [rule['install-on'] || []].flat()
+    .filter(ref => !isUnrestricted(ref, uidMap) && (resolveUid(ref, uidMap)?.name || ref) !== 'All');
+  if (gateways.length > 0) {
+    reasons.push(`install-on ${gateways.map(ref => resolveUid(ref, uidMap)?.name || extractUidString(ref)).join(', ')}`);
+  }
+  for (const cell of ['source', 'destination', 'service']) {
+    if (rule[`${cell}-negate`] === true) reasons.push(`negated ${cell}`);
+  }
+  for (const cell of ['original-source', 'original-destination']) {
+    const refs = [rule[cell] || []].flat();
+    if (refs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
+    reasons.push(...unexpressedObjects(refs, uidMap, false, new Set()));
+  }
+  return reasons;
+}
+
 /**
  * Builds a NAT rule from a Check Point nat-rule object.
  */
@@ -1832,18 +1886,6 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
     return null;
   }
 
-  // Installed on specific gateways only: converting it would translate traffic on every gateway.
-  const gateways = [rule['install-on'] || []].flat()
-    .filter(ref => !isUnrestricted(ref, uidMap) && (resolveUid(ref, uidMap)?.name || ref) !== 'All');
-  if (gateways.length > 0) {
-    const name = rule.name || `NAT-${ruleIndex}`;
-    const gatewayNames = gateways.map(ref => resolveUid(ref, uidMap)?.name || extractUidString(ref)).join(', ');
-    warnings.push(createWarning('warning', `nat/${name}`,
-      `NAT rule "${name}" is installed only on ${gatewayNames} — not converted`,
-      'Add it by hand if the SRX replaces that gateway'));
-    return null;
-  }
-
   const origSrc = resolveUidToName(rule['original-source'], uidMap, warnings, 'nat/orig-src');
   const origDst = resolveUidToName(rule['original-destination'], uidMap, warnings, 'nat/orig-dst');
   const origSvc = resolveUidToName(rule['original-service'], uidMap, warnings, 'nat/orig-svc');
@@ -1854,6 +1896,10 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   const transSrc = resolveTranslated(rule['translated-source'], origSrc, 'nat/trans-src');
   const transDst = resolveTranslated(rule['translated-destination'], origDst, 'nat/trans-dst');
   const transSvc = resolveTranslated(rule['translated-service'], origSvc, 'nat/trans-svc');
+
+  // "Original" in every translated column exempts the traffic from NAT
+  const isExemption = isOriginalObject(rule['translated-source'], uidMap)
+    && ['translated-destination', 'translated-service'].every(cell => !rule[cell] || isOriginalObject(rule[cell], uidMap));
 
   // Determine NAT type from method field
   const method = (rule.method || '').toLowerCase();
@@ -1881,6 +1927,10 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   }
 
   if (rule._behindGateway) translated_src = { type: 'interface' };
+  if (isExemption) {
+    type = 'source';
+    translated_src = { type: 'no-nat', addresses: [] };
+  }
 
   // A static row translates one direction only; resolveDirectionalStaticNat pairs or converts it.
   const isChanged = (translated, original) => translated && translated !== 'any' && translated !== original;
@@ -1889,6 +1939,20 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   let staticDirection = null;
   if (method === 'static' && translatesSource !== translatesDestination) {
     staticDirection = translatesSource ? 'outbound' : 'inbound';
+  }
+
+  const reasons = unexpressedNatConditions(rule, uidMap);
+  // The static rows carry their own source and service checks
+  if (!staticDirection) {
+    if (!isUnrestricted(rule['original-service'] || 'any', uidMap)) reasons.push('a service restriction');
+    if (type !== 'source' && origSrc !== 'any') reasons.push('a source restriction on destination or static NAT');
+  }
+  if (reasons.length > 0) {
+    const name = rule.name || `NAT-${ruleIndex}`;
+    warnings.push(createWarning('warning', `nat/${name}`,
+      `NAT rule "${name}" (cannot express: ${reasons.join('; ')}) not converted; a later NAT rule may translate that traffic`,
+      'Add the rule by hand, and check the rules after it'));
+    return null;
   }
 
   return {

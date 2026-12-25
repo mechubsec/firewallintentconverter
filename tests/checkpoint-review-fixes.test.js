@@ -167,3 +167,16 @@ describe('crashes', () => {
     expect(() => parse({ rulebase: [parent({ 'inline-layer': 'l0' })] }, layers)).toThrow(/inline layers/);
   });
 });
+
+describe('automatic hide rows that show the object itself as translated source', () => {
+  it('takes the hide address from nat-settings', () => {
+    const lan = {
+      uid: 'lan', type: 'network', name: 'lan', subnet4: '198.51.100.0', 'mask-length4': 24,
+      'nat-settings': { 'auto-rule': true, method: 'hide', 'hide-behind': 'ip-address', 'ipv4-address': '203.0.113.30' },
+    };
+    const row = { type: 'nat-rule', method: 'hide', 'auto-generated': true, 'original-source': 'lan', 'translated-source': 'lan' };
+    const { intermediateConfig } = parse({ 'nat-rulebase': { rulebase: [row] } }, [lan]);
+    expect(intermediateConfig.nat_rules).toHaveLength(1);
+    expect(intermediateConfig.nat_rules[0].translated_src).toEqual({ type: 'dynamic-ip-pool', addresses: ['lan-nat'] });
+  });
+});
