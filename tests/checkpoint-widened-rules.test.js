@@ -197,3 +197,18 @@ describe('Check Point automatic NAT without nat-rulebase rows', () => {
     expect(messages(warnings)).toMatch(/srv.*gw-branch/);
   });
 });
+
+describe('Check Point zones', () => {
+  it('invents no zone when nothing needs one', () => {
+    const result = one();
+    expect(result.intermediateConfig.zones).toEqual([]);
+    expect(byName(result, 'r').src_zones).toEqual([]);
+    expect(messages(result.warnings)).toMatch(/zone unknown.*assign/i);
+  });
+
+  it('keeps an explicit placeholder zone for NAT, with a warning', () => {
+    const result = one({}, [], { 'nat-rulebase': { rulebase: [{ type: 'nat-rule', method: 'hide', 'original-source': 'net', 'translated-source': 'web' }] } });
+    expect(result.intermediateConfig.zones.map((zone) => zone.name)).toEqual(['checkpoint']);
+    expect(result.warnings.find((warning) => /zone unknown/i.test(warning.message)).severity).toBe('warning');
+  });
+});

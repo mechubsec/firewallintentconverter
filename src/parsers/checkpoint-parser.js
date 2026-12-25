@@ -72,7 +72,7 @@ export function parseCheckPointConfig(configText) {
   const natRules = parseNatRulebase(configJson, uidMap, autoNatRows, warnings);
 
   // 8. Derive zones from gateway topology
-  const zones = deriveZones(configJson, uidMap, warnings);
+  const zones = deriveZones(configJson, uidMap, natRules.length > 0, warnings);
 
   // 9. Parse Gaia clish text for interfaces and static routes
   const { interfaces: gaiaInterfaces, staticRoutes: gaiaRoutes } = parseGaiaClish(gaiaText, warnings);
@@ -1828,9 +1828,10 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
  * 2. Specific zone names set on objects
  * 3. Gateway interface topology
  *
- * Falls back to a default "checkpoint" zone if no topology data is available.
+ * Without topology data no zone is invented, except a "checkpoint" placeholder when there
+ * are NAT rules: Junos NAT rule-sets need a zone to be generated at all.
  */
-function deriveZones(configJson, uidMap, warnings) {
+function deriveZones(configJson, uidMap, hasNat, warnings) {
   const zones = [];
   const zoneMap = {}; // zoneName → { interfaces: [], description }
 
@@ -1863,7 +1864,7 @@ function deriveZones(configJson, uidMap, warnings) {
             } else if (topo.toLowerCase() === 'internal') {
               zoneName = 'trust';
             } else {
-              zoneName = topo || 'checkpoint';
+              zoneName = topo;
             }
           }
 
@@ -1907,8 +1908,6 @@ function deriveZones(configJson, uidMap, warnings) {
             zoneName = 'untrust';
           } else if (zoneName.toLowerCase().includes('internal') || zoneName.toLowerCase().includes('inside')) {
             zoneName = 'trust';
-          } else {
-            zoneName = zoneName || 'checkpoint';
           }
         }
 
@@ -1945,16 +1944,19 @@ function deriveZones(configJson, uidMap, warnings) {
     });
   }
 
-  // If no zones were derived, create a default zone
   if (zones.length === 0) {
-    zones.push({
-      name: 'checkpoint',
-      description: 'Default zone — Check Point does not use traditional zones',
-      interfaces: [],
-    });
-    warnings.push(createWarning('info', 'zones',
-      'No topology or zone data found — created default "checkpoint" zone',
-      'Assign zones manually in the Zone Editor based on your network topology'));
+    if (hasNat) {
+      zones.push({
+        name: 'checkpoint',
+        description: 'Placeholder — zone unknown, assign the real zones',
+        interfaces: [],
+      });
+    }
+    warnings.push(createWarning(hasNat ? 'warning' : 'info', 'zones',
+      `Zone unknown: the export has no topology data, so assign zones by hand${hasNat
+        ? '. NAT uses the placeholder zone "checkpoint", which has no interfaces and matches no traffic until you do'
+        : ''}`,
+      'Assign zones in the Zone Editor based on your network topology'));
   }
 
   return zones;
