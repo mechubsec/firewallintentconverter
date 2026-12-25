@@ -24,7 +24,8 @@
  */
 
 import {
-  createWarning, mapAppToJunos, mapServiceToJunos, safeJsonParse, detectIpVersion, JUNOS_PREDEFINED_APPS,
+  createWarning, mapAppToJunos, mapServiceToJunos, safeJsonParse, detectIpVersion, isPredefEquivalent,
+  JUNOS_PREDEFINED_APPS,
 } from './parser-utils.js';
 
 
@@ -837,8 +838,10 @@ function isSwitchedOff(rule) {
 function isKnownReference(field) {
   if (field === undefined || field === null || typeof field === 'string') return true;
   const isNamed = item => typeof (item?.name ?? item?.group) === 'string';
-  if (Array.isArray(field)) return field.length > 0 && field.every(item => typeof item === 'string' || isNamed(item));
-  return [field.any, field.original].some(flag => flag === true || flag === 'true') || isNamed(field);
+  const isFlagged = item => [item?.any, item?.original].some(flag => flag === true || flag === 'true');
+  const isReference = item => isFlagged(item) || isNamed(item);
+  if (Array.isArray(field)) return field.length > 0 && field.every(item => typeof item === 'string' || isReference(item));
+  return isReference(field);
 }
 
 /** Lists the match conditions of one JSON access rule that the schema cannot express. */
@@ -922,11 +925,15 @@ function familyMatcher(addressObjects, addressGroups, family, withFqdn) {
  */
 function resolveServiceReferences(policies, serviceObjects, serviceGroups, declaredNames, warnings) {
   const outputNames = new Map();
+  const objects = new Map(serviceObjects.map(service => [service.name, service]));
   const taken = new Set(declaredNames);
   for (const name of declaredNames) {
-    const predefined = JUNOS_PREDEFINED_APPS.has(name) || mapAppToJunos(name) || mapAppToJunos(name, 'sonicwall');
+    const predefined = mapAppToJunos(name, 'sonicwall') || mapAppToJunos(name);
+    const object = objects.get(name);
+    // Same protocol and port as the predefined: substituting it changes nothing
+    const isSameAsPredefined = object && isPredefEquivalent('', object.protocol, object.port_range) === predefined;
     let output = name;
-    if (predefined) {
+    if (predefined && !isSameAsPredefined) {
       output = `${name}-custom`;
       while (taken.has(output)) output += '-custom';
       taken.add(output);
@@ -1050,8 +1057,8 @@ function parseJsonNatPolicies(config, context, warnings) {
   const uniqueName = uniqueNamer('nat', warnings);
   for (const rule of allRules) {
     const name = rule.name || rule.comment || `NAT-${ruleIndex}`;
-    const source = rule.source ?? rule.original_source;
-    const destination = rule.destination ?? rule.original_destination;
+    const source = natMatchField(rule.source ?? rule.original_source, context);
+    const destination = natMatchField(rule.destination ?? rule.original_destination, context);
 
     const match = natServiceMatch(rule.service, serviceObjects, declaredServices);
     const translatedService = natServiceMatch(rule.translated_service, serviceObjects, declaredServices);
@@ -1164,7 +1171,8 @@ function parseJsonRoutePolicies(config, addressObjects, warnings) {
   const literal = field => {
     if (typeof field === 'string') return field;
     if (typeof field?.host === 'string') return field.host;
-    const value = values.get(field?.name);
+    const value = values.get(field?.name) ?? (IP_LITERAL.test(field?.name) ? field.name : null);
+    if (IP_LITERAL.test(value) && !value.includes('/')) return value;
     return value && /^[0-9a-fA-F:.]+\/\d+$/.test(value) ? value : null;
   };
   // A bare address is one host; only an explicit "any" may become the default route.
@@ -1713,6 +1721,8 @@ function resolveAddress(addrField) {
         else result.push(item.name);
       } else if (item?.group) {
         result.push(item.group);
+      } else if (item?.any) {
+        result.push('any');
       }
     }
     return result.length > 0 ? result : ['any'];
@@ -1735,7 +1745,7 @@ function resolveService(svcField) {
   if (!svcField) return ['any'];
   if (svcField.any === true || svcField.any === 'true') return ['any'];
   const names = safeArray(svcField)
-    .map(item => (typeof item === 'string' ? item : item?.name ?? item?.group))
+    .map(item => (typeof item === 'string' ? item : item?.any ? 'any' : item?.name ?? item?.group))
     .filter(name => typeof name === 'string' && name)
     .map(name => (name.toLowerCase() === 'any' ? 'any' : name));
   return names.length > 0 ? names : ['any'];
@@ -1755,17 +1765,34 @@ function resolveNatAddress(field) {
   return 'any';
 }
 
+const IP_LITERAL = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:]+)(\/\d{1,3})?$/;
+
 /** Interface-to-zone facts NAT needs: SonicOS NAT names interfaces, SRX rule-sets name zones. */
 function natTopology(interfaces, zones) {
   const zoneByInterface = new Map();
+  const interfaceAddresses = new Map();
   const interfaceCount = new Map();
   for (const iface of interfaces) {
     if (!iface.zone || !iface.name) continue;
-    zoneByInterface.set(iface.vlan ? `${iface.name}:V${iface.vlan}` : iface.name, iface.zone);
+    const port = iface.vlan ? `${iface.name}:V${iface.vlan}` : iface.name;
+    const address = String(iface.ip || '').split('/')[0];
+    if (IP_LITERAL.test(address) && address !== '0.0.0.0') interfaceAddresses.set(port, `${address}/32`);
+    zoneByInterface.set(port, iface.zone);
     interfaceCount.set(iface.zone, (interfaceCount.get(iface.zone) || 0) + 1);
   }
   const knownZones = new Set([...zones.map(zone => zone.name ?? zone), ...zoneByInterface.values()]);
-  return { zoneByInterface, interfaceCount, knownZones };
+  return { zoneByInterface, interfaceAddresses, interfaceCount, knownZones };
+}
+
+/**
+ * Unwraps the earlier `{ address: [ref] }` layout and turns a built-in
+ * "<interface> IP" match into that interface's static address.
+ */
+function natMatchField(field, { interfaceAddresses, addressObjects }) {
+  const reference = field?.address?.length === 1 ? field.address[0] : field;
+  const port = /^(.+) IP$/i.exec(String(reference?.name))?.[1];
+  if (!interfaceAddresses.has(port) || addressObjects.some(obj => obj.name === reference.name)) return reference;
+  return { name: interfaceAddresses.get(port) };
 }
 
 /** The zone behind a NAT inbound/outbound value: '' for any, null when unknown. */
@@ -1791,7 +1818,6 @@ function isInterfaceNat(rule, dstZone, { zoneByInterface, interfaceCount, addres
   return Boolean(zone) && dstZone === zone && interfaceCount.get(zone) === 1;
 }
 
-const IP_LITERAL = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:]+)(\/\d{1,3})?$/;
 
 /** Why a NAT policy's zones or addresses cannot be converted, or ''. */
 function natReferenceProblem(rule, source, destination, { srcZone, dstZone, interfaceNat }, context) {
