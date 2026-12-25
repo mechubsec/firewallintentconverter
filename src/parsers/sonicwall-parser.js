@@ -95,7 +95,7 @@ function parseJsonFormat(text, warnings) {
   const serviceObjects = parseJsonServiceObjects(config, warnings);
   const serviceGroups = parseJsonServiceGroups(config, warnings);
   const securityPolicies = parseJsonAccessRules(config, warnings);
-  const natRules = parseJsonNatPolicies(config, warnings);
+  const natRules = parseJsonNatPolicies(config, serviceObjects, warnings);
   const staticRoutes = parseJsonRoutePolicies(config, addressObjects, warnings);
 
   deactivateUnfaithfulRules(securityPolicies, {
@@ -730,7 +730,8 @@ function isSet(value) {
 function isKnownReference(field) {
   if (field === undefined || field === null || typeof field === 'string') return true;
   if (Array.isArray(field)) return field.every(item => typeof item === 'string' || item?.name || item?.group);
-  return Boolean(field.any === true || field.any === 'true' || field.name || field.group);
+  return Boolean(field.any === true || field.any === 'true' || field.original === true || field.original === 'true'
+    || field.name || field.group);
 }
 
 /** Lists the match conditions of one JSON access rule that the schema cannot express. */
@@ -834,7 +835,7 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
  * Parses NAT policies from SonicWall JSON export.
  * Handles source NAT (masquerade/pool), destination NAT, and combined cases.
  */
-function parseJsonNatPolicies(config, warnings) {
+function parseJsonNatPolicies(config, serviceObjects, warnings) {
   const natRules = [];
   const natPolicies = config.nat_policies;
   let ruleIndex = 1;
@@ -843,14 +844,36 @@ function parseJsonNatPolicies(config, warnings) {
   const ipv6Rules = familyItems(natPolicies, 'ipv6');
   const allRules = [...ipv4Rules, ...ipv6Rules];
 
+  const ipv6Set = new Set(ipv6Rules);
   for (const rule of allRules) {
     const name = rule.name || rule.comment || `NAT-${ruleIndex}`;
-    const uuid = rule.uuid || '';
-    const enabled = rule.enabled !== false;
+    const source = rule.source ?? rule.original_source;
+    const destination = rule.destination ?? rule.original_destination;
 
-    if (!enabled) {
+    const match = natServiceMatch(rule.service, serviceObjects);
+    const translatedService = natServiceMatch(rule.translated_service, serviceObjects);
+    let reason = '';
+    if (rule.enable === false || rule.enabled === false) reason = 'it is disabled on the SonicWall';
+    else if (![source, destination, rule.translated_source, rule.translated_destination].every(isKnownReference)) {
+      reason = 'an address reference is in an unrecognised shape';
+    } else if (match === null) reason = 'its match service is not a single TCP/UDP service';
+    else if (translatedService === null || translatedService?.port.includes('-')) reason = 'its translated service is not a single port';
+    else if (translatedService && isOriginal(rule.translated_destination)) {
+      reason = 'it translates a port without translating the destination';
+    } else if (ipv6Set.has(rule) && resolveNatAddress(source) === 'any' && resolveNatAddress(destination) === 'any') {
+      reason = 'an IPv6-only any-to-any match would also take IPv4';
+    }
+    if (reason) {
+      warnings.push(createWarning('warning', `nat/${name}`,
+        `NAT policy "${name}" not converted: ${reason}`,
+        'Check NAT order and add the rule by hand if it is needed'));
       ruleIndex++;
       continue;
+    }
+    if (isSet(rule.reflexive)) {
+      warnings.push(createWarning('warning', `nat/${name}`,
+        `NAT policy "${name}" is reflexive; the reverse NAT rule was not generated`,
+        'Add the reverse-direction NAT rule by hand'));
     }
 
     // Determine inbound/outbound zones
@@ -858,8 +881,8 @@ function parseJsonNatPolicies(config, warnings) {
     const dstZone = rule.outbound || '';
 
     // Original source/destination addresses
-    const origSrc = resolveNatAddress(rule.original_source);
-    const origDst = resolveNatAddress(rule.original_destination);
+    const origSrc = resolveNatAddress(source);
+    const origDst = resolveNatAddress(destination);
 
     // Translated source/destination
     const xlatedSrc = resolveNatAddress(rule.translated_source);
@@ -874,14 +897,9 @@ function parseJsonNatPolicies(config, warnings) {
     if (srcTranslated && dstTranslated) natType = 'source-and-destination';
     else if (!srcTranslated && dstTranslated) natType = 'destination';
     else if (srcTranslated && !dstTranslated) natType = 'source';
-    else {
-      // Neither translated - skip this rule, it's a no-op
-      ruleIndex++;
-      continue;
-    }
 
-    // Build translated_src
-    let translated_src = null;
+    // Neither side translated: a no-NAT exemption, which later rules must not override.
+    let translated_src = srcTranslated || dstTranslated ? null : { type: 'no-nat' };
     if (srcTranslated) {
       const xlatedName = xlatedSrc;
       // Check if translating to an interface IP (e.g., "X1 IP")
@@ -898,15 +916,6 @@ function parseJsonNatPolicies(config, warnings) {
       translated_dst = xlatedDst;
     }
 
-    // Translated service/port
-    let translated_port = null;
-    if (rule.translated_service && !isOriginal(rule.translated_service)) {
-      const xlatedSvc = resolveNatAddress(rule.translated_service);
-      if (xlatedSvc && xlatedSvc !== 'any') {
-        translated_port = xlatedSvc;
-      }
-    }
-
     natRules.push({
       name,
       type: natType,
@@ -916,7 +925,8 @@ function parseJsonNatPolicies(config, warnings) {
       dst_addresses: [origDst],
       translated_src,
       translated_dst,
-      translated_port,
+      translated_port: translatedService?.port ?? null,
+      ...(match ? { match_protocol: match.protocol, match_port: match.port } : {}),
       description: rule.comment || `SonicWall NAT policy: ${name}`,
       _rule_index: ruleIndex++,
     });
@@ -1489,8 +1499,30 @@ function resolveNatAddress(field) {
   if (field.any === true || field.any === 'true') return 'any';
   if (field.original === true || field.original === 'true') return 'original';
   if (field.name) return field.name;
+  if (field.group) return field.group;
   if (typeof field === 'string') return field;
   return 'any';
+}
+
+/** Ports of the SonicOS built-in services NAT policies commonly name. */
+const BUILTIN_NAT_SERVICES = {
+  HTTP: { protocol: 'tcp', port: '80' },
+  HTTPS: { protocol: 'tcp', port: '443' },
+  SSH: { protocol: 'tcp', port: '22' },
+};
+
+/**
+ * Resolves a NAT service field: undefined for any/original, { protocol, port }
+ * for one TCP/UDP service, null when it cannot be expressed.
+ */
+function natServiceMatch(field, serviceObjects) {
+  if (!field || field.any === true || field.original === true) return undefined;
+  if (typeof field === 'string' && /^(any|original)$/i.test(field)) return undefined;
+  const name = typeof field === 'string' ? field : field.name;
+  const service = serviceObjects.find(item => item.name === name);
+  if (!service) return BUILTIN_NAT_SERVICES[name] ?? null;
+  if (!['tcp', 'udp'].includes(service.protocol) || service.port_range === 'any') return null;
+  return { protocol: service.protocol, port: service.port_range };
 }
 
 /**
