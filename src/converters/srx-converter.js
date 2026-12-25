@@ -3002,7 +3002,8 @@ function convertEvpnConfig(evpnConfig, commands, warnings, summary, interfaceMap
     }
 
     // Route targets (explicit import/export)
-    for (const rt of evpn.route_targets || []) {
+    // vrf-target already covers its own value; vrf-import/export take policy names, not targets.
+    for (const rt of (evpn.route_targets || []).filter(item => item.target !== evpn.vrf_target)) {
       if (rt.direction === 'import' || rt.direction === 'both') {
         commands.push(`${prefix}vrf-import ${rt.target}`);
       }
