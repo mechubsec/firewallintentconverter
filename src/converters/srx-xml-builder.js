@@ -40,7 +40,7 @@ import {
   warnZonesWithoutHostInbound,
 } from './srx-host-inbound.js';
 import { planNat } from './nat-plan.js';
-import { separateLogicalSystemZones } from './logical-system-zones.js';
+import { separateLogicalSystemZones, separateSlotZones } from './logical-system-zones.js';
 
 /**
  * Builds a Junos XML configuration from the intermediate config.
@@ -3552,6 +3552,8 @@ export function buildMergedSrxXml(configSlots, crossLsLinks = [], globalConfig =
     setInteger(link.lt2Unit, { min: 0, max: 16385 }, `crossLsLinks[${index}].lt2Unit`);
   });
 
+  const separatedSlots = separateSlotZones(configSlots, crossLsLinks);
+  ({ configSlots, crossLsLinks } = separatedSlots);
   const identifiers = planMergedJunosIdentifiers(configSlots, crossLsLinks, globalConfig);
   const globalIdentifierPath = localPath => `globalConfig.${localPath}`;
   const globalIdentifierNames = {
@@ -3567,7 +3569,7 @@ export function buildMergedSrxXml(configSlots, crossLsLinks = [], globalConfig =
     )),
   };
   const allLines = [];
-  const allWarnings = [...identifiers.warnings];
+  const allWarnings = [...identifiers.warnings, ...separatedSlots.warnings];
   const perLsSummaries = [];
 
   allLines.push('<?xml version="1.0" encoding="UTF-8"?>');

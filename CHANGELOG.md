@@ -62,7 +62,8 @@ OPNsense import has not been checked against a real firewall either.
     warning
   - a schedule that gives seconds (SRX, Huawei)
   - logical systems that use the same zone name (SRX). As a single config, these zones
-    get the name of the logical system in front, such as `LS-DC-trust`
+    get the name of the logical system in front, such as `LS-DC-trust`. This also
+    works in merge mode
   - a custom application on a non-standard port (SRX)
   - a custom port, for XML output (AWS, Azure, GCP)
 - XML output names interfaces like set commands do, in every section: the port you
@@ -122,8 +123,9 @@ OPNsense import has not been checked against a real firewall either.
   so. FortiGate `wan1` and `lan`, or `dmz` and `internal1`, shared one in set commands,
   and a zone lost its interface or got the address of the other one. A warning names
   each interface that moves to a free port.
-- SRX logical systems that you keep as a single config: a policy for zone `any` now
-  covers only the zones of its own logical system, not those of all.
+- SRX logical systems that you keep as a single config: a policy or NAT rule for zone
+  `any` now covers only the zones of its own logical system, not those of all. If a
+  system lacks the zone that a rule needs, the rule gets an empty zone and a warning.
 - XML schedules keep different times per day. Each day got the first start time and the
   last end time.
 - SonicWall access rules are deactivated, with a warning, when they use
@@ -257,8 +259,6 @@ OPNsense import has not been checked against a real firewall either.
   Define it before you commit.
 - Merging several firewalls does not check whether two of them use the same SRX port.
   Map the interfaces first.
-- Merge mode stops with an error if one config holds several logical systems that use
-  the same zone name and are not split.
 
 ## [1.4.1] - 2026-11-12
 

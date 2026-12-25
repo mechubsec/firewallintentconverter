@@ -38,7 +38,7 @@ import { validateJunosInput } from '../security/junos-input-validation.js';
 import { versionStamp } from '../version.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
 import { planNat } from './nat-plan.js';
-import { separateLogicalSystemZones } from './logical-system-zones.js';
+import { separateLogicalSystemZones, separateSlotZones } from './logical-system-zones.js';
 import {
   planJunosIdentifiers,
   planMergedJunosIdentifiers,
@@ -4954,11 +4954,13 @@ export function convertMergedToSrxSetCommands(configSlots, crossLsLinks = [], gl
     setInteger(link.lt2Unit, { min: 0, max: 16385 }, `crossLsLinks[${index}].lt2Unit`);
   });
 
+  const separatedSlots = separateSlotZones(configSlots, crossLsLinks);
+  ({ configSlots, crossLsLinks } = separatedSlots);
   const identifiers = planMergedJunosIdentifiers(configSlots, crossLsLinks, globalConfig);
   const globalIdentifierPath = localPath => `globalConfig.${localPath}`;
   const allCommands = [];
   allCommands.push(setComment(versionStamp(globalConfig?.llmModel), 'version'));
-  const allWarnings = [...identifiers.warnings];
+  const allWarnings = [...identifiers.warnings, ...separatedSlots.warnings];
   const perLsSummaries = [];
 
   // 1. Global chassis-level config (not inside any LS)
