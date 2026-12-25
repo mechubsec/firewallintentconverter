@@ -9,6 +9,33 @@ All notable changes to this project will be documented in this file.
   an active permit for application any. The application is now kept, and the
   rule is deactivated when the application has no Junos equivalent. Re-export
   FortiGate policies that set an `application-list` (#191).
+- **Earlier versions could export wrong subnets and addresses from the page.**
+  The page replaced each address with an unrelated placeholder before parsing
+  and restored them with plain text substitution. Subnets came out wrong
+  (`172.16.0.0/16` exported as `10.0.0.0/16`, several networks collapsing into
+  one), `10.0.0.1` was restored inside `10.0.0.10`, and restored values could be
+  replaced a second time (`10.0.0.0/8 next-hop 10.100.0.1` exported as
+  `172.16.10.101/8 next-hop 172.16.10.102`).
+  **Check again every output you downloaded, copied or pushed from the page:**
+  set commands and XML, above all address-book entries, interface addresses,
+  routes, NAT rules and pools, VPN endpoints and traffic selectors, and IPv6
+  addresses. Load the original source configuration again, parse and convert
+  it: a project saved earlier still holds the old, wrong placeholders.
+- Address blocks now map to placeholder blocks of the same size, so containment,
+  overlap, ranges and host bits survive conversion. One restore function, used
+  by Download, Copy and Push, replaces each placeholder once.
+- A summary shorter than /8 (IPv6 /16) written as its network address, such as
+  `0.0.0.0/1`, now stays in the sanitized text.
+- IPv6 addresses such as `2001:470::1:2` were not sanitized at all.
+- The sanitizer no longer renames PAN-OS interface addresses as objects,
+  breaks JSON strings that mention "application" or "address", or renames the
+  FortiGate keyword `edit`. These dropped addresses or whole rule sets.
+
+### Known limitation
+- Object and zone names are still not replaced at every place they are
+  referenced, so the page can deactivate rules or omit NAT that a direct
+  conversion keeps. Check for `deactivate` lines and "undefined reference"
+  warnings.
 
 ## [1.4.1] - 2026-11-12
 
