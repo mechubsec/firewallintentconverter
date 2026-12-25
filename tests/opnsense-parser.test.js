@@ -364,6 +364,23 @@ describe('review: never broader than the source', () => {
     expect(objectOf(result, source).value).toBe('192.168.10.0/24');
   });
 
+  it('never reuses a generated name for another definition', () => {
+    const result = parse({
+      aliases: alias('web', 'host', '192.0.2.10\n192.0.2.11') + alias('web_1', 'host', '192.0.2.20\n192.0.2.21'),
+      mvc: rule('r', { destination_net: 'web_1' }),
+    });
+    const groupOf = (name) => result.intermediateConfig.address_groups.find((item) => item.name === name)
+      .members.map((member) => objectOf(result, member).value);
+    expect(groupOf('web')).toEqual(['192.0.2.10/32', '192.0.2.11/32']);
+    expect(groupOf('web_1')).toEqual(['192.0.2.20/32', '192.0.2.21/32']);
+  });
+
+  it('keeps a runtime interface macro from replacing an alias of that name', () => {
+    const interfaces = '<interfaces><lan><enable>1</enable><if>vtnet1</if><ipaddr>dhcp</ipaddr></lan></interfaces>';
+    const result = parse({ interfaces, aliases: alias('__lan_network', 'network', '198.51.100.0/24'), mvc: rule('r', { source_net: 'lan' }) });
+    expect(objectOf(result, '__lan_network').value).toBe('198.51.100.0/24');
+  });
+
   it.each([['disabled', alias('mail', 'port', '25', 0)], ['empty', alias('mail', 'port', '')], ['missing', '']])(
     'does not convert an outbound NAT rule whose port alias is %s', (_, aliases) => {
       const nat = '<outbound><mode>hybrid</mode><rule><interface>wan</interface><nonat>1</nonat><protocol>tcp</protocol><source><network>lan</network></source><destination><any/></destination><dstport>mail</dstport><descr>exempt</descr></rule></outbound>';
