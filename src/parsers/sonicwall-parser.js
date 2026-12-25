@@ -23,7 +23,9 @@
  *   - Route policies (static routes)
  */
 
-import { createWarning, mapAppToJunos, safeJsonParse, detectIpVersion } from './parser-utils.js';
+import {
+  createWarning, mapAppToJunos, mapServiceToJunos, safeJsonParse, detectIpVersion, JUNOS_PREDEFINED_APPS,
+} from './parser-utils.js';
 
 
 // ---------------------------------------------------------------------------
@@ -95,6 +97,11 @@ function parseJsonFormat(text, warnings) {
   const securityPolicies = parseJsonAccessRules(config, warnings);
   const natRules = parseJsonNatPolicies(config, warnings);
   const staticRoutes = parseJsonRoutePolicies(config, addressObjects, warnings);
+
+  deactivateUnfaithfulRules(securityPolicies, {
+    addressObjects, addressGroups, serviceObjects, serviceGroups,
+    unfaithfulServices: unexpressedServiceNames(config, serviceObjects),
+  }, warnings);
 
   // Normalize interfaces to standard schema
   const normalizedInterfaces = interfaces.map(iface => ({
@@ -407,29 +414,7 @@ function parseJsonAddressGroups(config, warnings) {
     const name = grp.name || '';
     if (!name) continue;
 
-    const members = [];
-
-    // Address object members
-    const addrObjMembers = grp.address_object?.ipv4 || grp.address_object || [];
-    const addrObjArray = safeArray(addrObjMembers);
-    for (const m of addrObjArray) {
-      if (typeof m === 'string') {
-        members.push(m);
-      } else if (m && m.name) {
-        members.push(m.name);
-      }
-    }
-
-    // Nested address group members
-    const addrGrpMembers = grp.address_group?.ipv4 || grp.address_group || [];
-    const addrGrpArray = safeArray(addrGrpMembers);
-    for (const m of addrGrpArray) {
-      if (typeof m === 'string') {
-        members.push(m);
-      } else if (m && m.name) {
-        members.push(m.name);
-      }
-    }
+    const members = groupMemberNames(grp);
 
     groups.push({
       name,
@@ -445,12 +430,7 @@ function parseJsonAddressGroups(config, warnings) {
     const name = grp.name || '';
     if (!name) continue;
 
-    const members = [];
-    const memberArr = safeArray(grp.address_object?.ipv6 || grp.address_object || []);
-    for (const m of memberArr) {
-      if (typeof m === 'string') members.push(m);
-      else if (m && m.name) members.push(m.name);
-    }
+    const members = groupMemberNames(grp);
 
     groups.push({
       name,
@@ -461,6 +441,16 @@ function parseJsonAddressGroups(config, warnings) {
   }
 
   return groups;
+}
+
+/** Member names of an address group, across every family it nests under. */
+function groupMemberNames(grp) {
+  return [grp.address_object, grp.address_group].flatMap(section => {
+    if (!section) return [];
+    const byFamily = ['ipv4', 'ipv6', 'mac', 'fqdn'].filter(family => section[family]);
+    const members = byFamily.length > 0 ? byFamily.flatMap(family => safeArray(section[family])) : safeArray(section);
+    return members.map(member => (typeof member === 'string' ? member : member?.name)).filter(Boolean);
+  });
 }
 
 /**
@@ -475,35 +465,65 @@ function parseJsonServiceObjects(config, warnings) {
     const name = svc.name || '';
     if (!name) continue;
 
-    let protocol = '';
-    if (svc.protocol) {
-      if (svc.protocol.tcp) protocol = 'tcp';
-      else if (svc.protocol.udp) protocol = 'udp';
-      else if (svc.protocol.icmp) protocol = 'icmp';
-      else if (typeof svc.protocol === 'string') protocol = svc.protocol.toLowerCase();
-    }
-
-    let portRange = 'any';
-    if (svc.port_range) {
-      const begin = svc.port_range.begin;
-      const end = svc.port_range.end;
-      if (begin !== undefined && end !== undefined) {
-        portRange = begin === end ? String(begin) : `${begin}-${end}`;
-      } else if (begin !== undefined) {
-        portRange = String(begin);
-      }
+    const definition = parseServiceDefinition(svc);
+    if (!definition) {
+      warnings.push(createWarning('warning', `service/${name}`,
+        `Service object "${name}" skipped: its protocol or ICMP type cannot be expressed`,
+        'Define the application by hand before enabling rules that use it'));
+      continue;
     }
 
     services.push({
       name,
-      protocol: protocol || 'tcp',
-      port_range: portRange,
+      ...definition,
       source_port: '',
       description: svc.description || '',
     });
   }
 
   return services;
+}
+
+/** IP protocol numbers behind the SonicOS API's flag-style service objects. */
+const SERVICE_IP_PROTOCOLS = { igmp: '2', gre: '47', esp: '50', ah: '51' };
+
+/**
+ * Returns a service object's protocol and ports, or null when they cannot be
+ * expressed (never guess TCP or "any port").
+ */
+function parseServiceDefinition(svc) {
+  const portsOf = range => {
+    const { begin, end = begin } = range || {};
+    if (begin === undefined) return 'any';
+    return begin === end ? String(begin) : `${begin}-${end}`;
+  };
+  for (const protocol of ['tcp', 'udp']) {
+    if (svc[protocol]) return { protocol, port_range: portsOf(svc[protocol]) };
+  }
+  for (const protocol of ['icmp', 'icmpv6']) {
+    if (!svc[protocol]) continue;
+    // A specific ICMP type would widen to all ICMP.
+    if (svc[protocol] !== true && isSet(svc[protocol])) return null;
+    return { protocol: protocol === 'icmp' ? 'icmp' : 'icmp6', port_range: '' };
+  }
+  const number = svc.custom ?? Object.entries(SERVICE_IP_PROTOCOLS).find(([key]) => svc[key])?.[1];
+  if (number !== undefined) {
+    const protocolNumber = String(number.protocol ?? number);
+    return /^\d{1,3}$/.test(protocolNumber) ? { protocol: 'ip', protocol_number: protocolNumber, port_range: '' } : null;
+  }
+  // Earlier accepted layout: { protocol, port_range }
+  let protocol = '';
+  if (typeof svc.protocol === 'string') protocol = svc.protocol.toLowerCase();
+  else protocol = ['tcp', 'udp', 'icmp'].find(key => svc.protocol?.[key]) || '';
+  if (!protocol) return null;
+  return { protocol, port_range: svc.port_range ? portsOf(svc.port_range) : 'any' };
+}
+
+/** Names (raw and Junos-mapped) of service objects that were skipped. */
+function unexpressedServiceNames(config, serviceObjects) {
+  const parsed = new Set(serviceObjects.map(service => service.name));
+  const skipped = safeArray(config.service_objects).map(svc => svc?.name).filter(name => name && !parsed.has(name));
+  return new Set(skipped.flatMap(name => [name, mapAppToJunos(name) || name]));
 }
 
 /**
@@ -518,7 +538,7 @@ function parseJsonServiceGroups(config, warnings) {
     if (!name) continue;
 
     const members = [];
-    const svcMembers = safeArray(grp.service_object);
+    const svcMembers = [...safeArray(grp.service_object), ...safeArray(grp.service_group)];
     for (const m of svcMembers) {
       if (typeof m === 'string') {
         members.push(m);
@@ -551,12 +571,15 @@ function parseJsonAccessRules(config, warnings) {
   const ipv6Rules = familyItems(accessRules, 'ipv6');
   const allRules = [...ipv4Rules, ...ipv6Rules];
 
-  // Sort by priority if available
-  allRules.sort((a, b) => {
-    const pA = a.priority?.manual ?? a.priority?.auto ?? 9999;
-    const pB = b.priority?.manual ?? b.priority?.auto ?? 9999;
-    return pA - pB;
-  });
+  // Manual priority first, in order; automatic ones keep their export order.
+  const manualPriority = rule => {
+    const value = rule.priority?.manual?.value ?? rule.priority?.manual ?? rule.priority?.auto;
+    return typeof value === 'number' || /^\d+$/.test(value) ? Number(value) : null;
+  };
+  const rank = rule => manualPriority(rule) ?? Number.MAX_SAFE_INTEGER;
+  const ipv6Set = new Set(ipv6Rules);
+  allRules.sort((a, b) => rank(a) - rank(b));
+  warnMixedPriority(allRules, manualPriority, warnings);
 
   for (const rule of allRules) {
     const ruleName = rule.name || rule.comment || `Rule-${ruleIndex}`;
@@ -591,12 +614,13 @@ function parseJsonAccessRules(config, warnings) {
       scheduleName = rule.schedule.name || rule.schedule || '';
       if (typeof scheduleName !== 'string') scheduleName = '';
     }
+    if (ALWAYS_SCHEDULE.test(scheduleName)) scheduleName = '';
 
     // Comment / description
     const comment = rule.comment || rule.description || '';
 
     // Priority
-    const priority = rule.priority?.manual ?? rule.priority?.auto ?? null;
+    const priority = manualPriority(rule);
 
     // Enabled state
     const enabled = rule.enable !== false && rule.enabled !== false;
@@ -636,6 +660,7 @@ function parseJsonAccessRules(config, warnings) {
       source_users: srcUsers,
       _rule_index: ruleIndex++,
       _sonicwall: {
+        unexpressed: unexpressedConditions(rule, scheduleName, ipv6Set.has(rule), srcAddrs, dstAddrs),
         uuid,
         priority,
         connectionLimit: connectionLimitEnabled,
@@ -653,10 +678,156 @@ function parseJsonAccessRules(config, warnings) {
       ));
     }
 
+    if (isSet(rule.reflexive)) {
+      warnings.push(createWarning('warning', `security-rule/${policy.name}`,
+        `Rule "${policy.name}" is reflexive; the mirrored reverse rule was not generated`,
+        'Add the reverse-direction policy by hand'));
+    }
+
     policies.push(policy);
   }
 
+  if (allRules.some(rule => String(rule.action).toLowerCase() === 'deny')) {
+    warnings.push(createWarning('info', 'security-rule',
+      'SonicOS "deny" answers with a TCP reset and "discard" drops silently; both convert to SRX "deny" (silent)',
+      'Use "reject" on rules where clients depend on the reset'));
+  }
+
   return policies;
+}
+
+/** Warns when one zone pair mixes numbered and automatic priorities: their relative order is unknown. */
+function warnMixedPriority(rules, manualPriority, warnings) {
+  const pairs = new Map();
+  for (const rule of rules) {
+    const pair = `${rule.from} to ${rule.to}`;
+    if (!pairs.has(pair)) pairs.set(pair, []);
+    pairs.get(pair).push(rule);
+  }
+  for (const [pair, members] of pairs) {
+    const numbered = members.filter(rule => manualPriority(rule) !== null).length;
+    if (numbered === 0 || numbered === members.length) continue;
+    const names = members.map(rule => `"${rule.name || rule.comment || 'unnamed'}"`).join(', ');
+    warnings.push(createWarning('warning', 'security-rule',
+      `Rules from ${pair} mix manual and automatic priority (${names}); manual ones were placed first`,
+      'Compare the rule order with the SonicWall GUI before using the output'));
+  }
+}
+
+const ALWAYS_SCHEDULE = /^always([ _-]?on)?$/i;
+
+/** True when an optional SonicWall setting is switched on or holds a value. */
+function isSet(value) {
+  if (!value) return false;
+  if (Array.isArray(value)) return value.some(isSet);
+  if (typeof value !== 'object') return true;
+  if ('enable' in value) return value.enable === true;
+  if (value.none === true) return false;
+  return Object.values(value).some(isSet);
+}
+
+/** True when an address or service reference is in a shape this parser resolves. */
+function isKnownReference(field) {
+  if (field === undefined || field === null || typeof field === 'string') return true;
+  if (Array.isArray(field)) return field.every(item => typeof item === 'string' || item?.name || item?.group);
+  return Boolean(field.any === true || field.any === 'true' || field.name || field.group);
+}
+
+/** Lists the match conditions of one JSON access rule that the schema cannot express. */
+function unexpressedConditions(rule, scheduleName, isIpv6, srcAddrs, dstAddrs) {
+  const conditions = [];
+  const { included, excluded } = rule.users || {};
+  if (isSet(included) && included.all !== true) conditions.push('included users');
+  if (isSet(excluded)) conditions.push('excluded users');
+  if (isSet(rule.geo_ip_filter)) conditions.push('Geo-IP filter');
+  if (isSet(rule.block)) conditions.push('blocked countries');
+  if (isSet(rule.botnet_filter)) conditions.push('Botnet filter');
+  if (isSet(rule.saas_app_groups)) conditions.push('SaaS application groups');
+  if (isSet(rule.ioc_ip_address) || isSet(rule.ioc_block_file)) conditions.push('IOC filter');
+  const port = rule.source?.port;
+  if (port && port !== 'any' && port.any !== true) conditions.push('source port');
+  const schedule = rule.schedule;
+  if (scheduleName) conditions.push(`schedule "${scheduleName}"`);
+  else if (isSet(schedule) && typeof schedule !== 'string' && !schedule.always_on
+    && !ALWAYS_SCHEDULE.test(schedule.name || '')) conditions.push('inline schedule');
+  if (!isKnownReference(rule.source?.address)) conditions.push('unrecognised source address');
+  if (!isKnownReference(rule.destination?.address)) conditions.push('unrecognised destination address');
+  if (!isKnownReference(rule.service)) conditions.push('unrecognised service');
+  if (!rule.from || !rule.to) conditions.push('missing from/to zone');
+  // Junos "any" covers IPv4 too, so an IPv6 any-to-any rule would widen.
+  if (isIpv6 && srcAddrs.includes('any') && dstAddrs.includes('any')) conditions.push('IPv6-only any-to-any match');
+  return conditions;
+}
+
+/** Names of groups with a member that is undefined or incomplete (no recursion: repeats until stable). */
+function incompleteGroups(groups, isComplete) {
+  const incomplete = new Set();
+  const names = new Set(groups.map(group => group.name));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const group of groups) {
+      if (incomplete.has(group.name)) continue;
+      const whole = group.members.length > 0 && group.members.every(member => (
+        names.has(member) ? !incomplete.has(member) : isComplete(member)
+      ));
+      if (whole) continue;
+      incomplete.add(group.name);
+      changed = true;
+    }
+  }
+  return incomplete;
+}
+
+/**
+ * Disables every rule that would match more (or, for a deny, stop matching) once
+ * converted, names why in a warning, and prunes undefined address-group members.
+ */
+function deactivateUnfaithfulRules(policies, objects, warnings) {
+  const { addressObjects, addressGroups, serviceObjects, serviceGroups, unfaithfulServices } = objects;
+
+  // SRX dns-name has no wildcard form, so a wildcard FQDN cannot be matched faithfully.
+  const addresses = new Set(addressObjects.filter(obj => !String(obj.value).startsWith('*.')).map(obj => obj.name));
+  const badAddressGroups = incompleteGroups(addressGroups, name => addresses.has(name));
+  const knownAddress = name => name === 'any' || addresses.has(name)
+    || (addressGroups.some(group => group.name === name) && !badAddressGroups.has(name));
+
+  const services = new Set(serviceObjects.map(service => service.name));
+  const predefinedService = name => {
+    const mapped = mapServiceToJunos(name, 'sonicwall');
+    return mapped === 'any' || JUNOS_PREDEFINED_APPS.has(mapped);
+  };
+  const completeService = name => !unfaithfulServices.has(name) && (services.has(name) || predefinedService(name));
+  const badServiceGroups = incompleteGroups(serviceGroups, completeService);
+  const serviceGroupNames = new Set(serviceGroups.map(group => group.name));
+  const knownService = name => name === 'any'
+    || (serviceGroupNames.has(name) ? !badServiceGroups.has(name) : completeService(name));
+
+  const definedAddresses = new Set([...addressObjects, ...addressGroups].map(entry => entry.name));
+  for (const group of addressGroups) {
+    const missing = group.members.filter(member => !definedAddresses.has(member));
+    if (missing.length === 0) continue;
+    group.members = group.members.filter(member => definedAddresses.has(member));
+    warnings.push(createWarning('warning', `address-group/${group.name}`,
+      `Address group "${group.name}" lost member(s) with no IP form or definition: ${missing.join(', ')}`,
+      'Add the missing addresses before using this group'));
+  }
+
+  for (const policy of policies) {
+    const conditions = [
+      ...policy._sonicwall.unexpressed,
+      ...[...policy.src_addresses, ...policy.dst_addresses].filter(name => !knownAddress(name))
+        .map(name => `address "${name}" (missing or incomplete)`),
+      ...policy.services.filter(name => !knownService(name)).map(name => `service "${name}" (missing or incomplete)`),
+    ];
+    if (conditions.length === 0) continue;
+    policy._sonicwall.unexpressed = conditions;
+    policy.disabled = true;
+    const risk = policy.action === 'deny' ? '. A later allow could now pass the traffic this deny blocked' : '';
+    warnings.push(createWarning('warning', `security-rule/${policy.name}`,
+      `Rule "${policy.name}" deactivated: cannot express ${conditions.join(', ')}${risk}`,
+      'Recreate the condition by hand before activating this policy'));
+  }
 }
 
 /**
