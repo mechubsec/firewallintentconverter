@@ -755,7 +755,8 @@ function parseJsonAccessRules(config, warnings) {
       source_users: srcUsers,
       _rule_index: ruleIndex++,
       _sonicwall: {
-        unexpressed: unexpressedConditions(rule, scheduleName, ipv6Set.has(rule), srcAddrs, dstAddrs),
+        unexpressed: unexpressedConditions(rule, scheduleName),
+        family: ipv6Set.has(rule) ? 'v6' : 'v4',
         uuid,
         priority,
         connectionLimit: connectionLimitEnabled,
@@ -841,7 +842,7 @@ function isKnownReference(field) {
 }
 
 /** Lists the match conditions of one JSON access rule that the schema cannot express. */
-function unexpressedConditions(rule, scheduleName, isIpv6, srcAddrs, dstAddrs) {
+function unexpressedConditions(rule, scheduleName) {
   const conditions = [];
   const { included, excluded } = rule.users || {};
   if (isSet(included) && included.all !== true) conditions.push('included users');
@@ -866,29 +867,51 @@ function unexpressedConditions(rule, scheduleName, isIpv6, srcAddrs, dstAddrs) {
   for (const setting of Array.isArray(unrecognised) ? unrecognised : ['unrecognisedSettings']) {
     conditions.push(`unrecognised setting "${setting}"`);
   }
-  // Junos "any" covers IPv4 too, so an IPv6 any-to-any rule would widen.
-  if (isIpv6 && srcAddrs.includes('any') && dstAddrs.includes('any')) conditions.push('IPv6-only any-to-any match');
   return conditions;
 }
 
-/** Names of groups with a member that is undefined or incomplete (no recursion: repeats until stable). */
-function incompleteGroups(groups, isComplete) {
-  const incomplete = new Set();
-  const names = new Set(groups.map(group => group.name));
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const group of groups) {
-      if (incomplete.has(group.name)) continue;
-      const whole = group.members.length > 0 && group.members.every(member => (
-        names.has(member) ? !incomplete.has(member) : isComplete(member)
-      ));
-      if (whole) continue;
-      incomplete.add(group.name);
-      changed = true;
+/** Indexes, for each member name, the groups that list it. */
+function groupsByMember(groups) {
+  const parents = new Map();
+  for (const group of groups) {
+    for (const member of group.members) {
+      if (!parents.has(member)) parents.set(member, []);
+      parents.get(member).push(group.name);
     }
   }
-  return incomplete;
+  return parents;
+}
+
+/** Adds every group that contains a marked name, directly or through other groups (linear, no recursion). */
+function spreadToGroups(marked, parents) {
+  const pending = [...marked];
+  while (pending.length > 0) {
+    for (const parent of parents.get(pending.pop()) ?? []) {
+      if (marked.has(parent)) continue;
+      marked.add(parent);
+      pending.push(parent);
+    }
+  }
+  return marked;
+}
+
+/** Names of groups that are empty or hold, at any depth, an undefined or incomplete member. */
+function incompleteGroups(groups, isComplete) {
+  const names = new Set(groups.map(group => group.name));
+  const broken = groups.filter(group => (
+    group.members.length === 0 || group.members.some(member => !names.has(member) && !isComplete(member))
+  ));
+  return spreadToGroups(new Set(broken.map(group => group.name)), groupsByMember(groups));
+}
+
+/**
+ * Returns a test for "this address list can match the given family". "any" and
+ * FQDNs match both; a group matches whatever any of its members does.
+ */
+function familyMatcher(addressObjects, addressGroups, family) {
+  const matching = addressObjects.filter(obj => obj.type === 'fqdn' || obj.ip_version === family).map(obj => obj.name);
+  const names = spreadToGroups(new Set(matching), groupsByMember(addressGroups));
+  return addresses => addresses.some(name => name === 'any' || names.has(name));
 }
 
 /**
@@ -954,8 +977,13 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
   // SRX dns-name has no wildcard form, so a wildcard FQDN cannot be matched faithfully.
   const addresses = new Set(addressObjects.filter(obj => !String(obj.value).startsWith('*.')).map(obj => obj.name));
   const badAddressGroups = incompleteGroups(addressGroups, name => addresses.has(name));
+  const addressGroupNames = new Set(addressGroups.map(group => group.name));
   const knownAddress = name => name === 'any' || addresses.has(name)
-    || (addressGroups.some(group => group.name === name) && !badAddressGroups.has(name));
+    || (addressGroupNames.has(name) && !badAddressGroups.has(name));
+  const matchesFamily = {
+    v4: familyMatcher(addressObjects, addressGroups, 'v4'),
+    v6: familyMatcher(addressObjects, addressGroups, 'v6'),
+  };
 
   const services = new Set(serviceObjects.map(service => service.name));
   const predefinedService = name => {
@@ -979,8 +1007,15 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
   }
 
   for (const policy of policies) {
+    // Junos matches by address, not by rule family: flag a rule whose two sides could both be the other one.
+    const { family } = policy._sonicwall;
+    const other = family === 'v6' ? 'v4' : 'v6';
+    const sides = [policy.src_addresses, policy.dst_addresses];
+    // IPv4 any-to-any stays "any", as every importer here does
+    const crossesFamily = sides.every(matchesFamily[other]) && (family === 'v6' || sides.some(side => !side.includes('any')));
     const conditions = [
       ...policy._sonicwall.unexpressed,
+      ...(crossesFamily ? [`${family === 'v6' ? 'IPv6' : 'IPv4'}-only match`] : []),
       ...[...policy.src_addresses, ...policy.dst_addresses].filter(name => !knownAddress(name))
         .map(name => `address "${name}" (missing or incomplete)`),
       ...policy.services.filter(name => !knownService(name)).map(name => `service "${name}" (missing or incomplete)`),

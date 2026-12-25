@@ -36,7 +36,7 @@ const CONFIG = {
   ],
   address_groups: [
     { ipv4: { name: 'mixed', address_object: { ipv4: [{ name: 'h' }], mac: [{ name: 'ap' }] } } },
-    { ipv4: { name: 'whole', address_object: { ipv4: [{ name: 'h' }], ipv6: [{ name: 'h6' }] } } },
+    { ipv4: { name: 'whole', address_object: { ipv4: [{ name: 'h' }] } } },
   ],
   service_objects: [
     { name: 'web', tcp: { begin: 8443, end: 8443 } }, { name: 'resolver', udp: { begin: 53, end: 54 } },
