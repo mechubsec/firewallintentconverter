@@ -1018,12 +1018,61 @@ function flattenRulebase(rules, uidMap, layerName, sectionName, warnings) {
   return flat;
 }
 
+const CONVERTED_ADDRESS_TYPES = new Set(['host', 'network', 'address-range', 'dns-domain', 'group']);
+
+/** True when a rule cell entry is the built-in "Any" (or, for install-on, "Policy Targets"). */
+function isUnrestricted(ref, uidMap) {
+  const obj = resolveUid(ref, uidMap) || (typeof ref === 'object' ? ref : null);
+  const name = obj?.name || extractUidString(ref);
+  return name === 'Any' || name === 'any' || name === 'Policy Targets' || obj?.type === 'CpmiAnyObject';
+}
+
+/**
+ * Says why an object in a source, destination or service cell cannot be matched exactly,
+ * looking through groups. `seen` stops group cycles.
+ */
+function unexpressedObject(ref, uidMap, isService, seen) {
+  if (isUnrestricted(ref, uidMap)) return [];
+  const obj = resolveUid(ref, uidMap);
+  if (!obj) return [`unresolved object "${extractUidString(ref)}"`];
+  if (seen.has(obj)) return [];
+  seen.add(obj);
+  if (obj.type === 'group-with-exclusion') return [`group with exclusion "${obj.name}"`];
+  if (obj.name === 'All_Internet' || obj.name === 'Internet') return [`"${obj.name}" (depends on gateway topology)`];
+  if (Array.isArray(obj.members)) return obj.members.flatMap(member => unexpressedObject(member, uidMap, isService, seen));
+  // Access roles are reported separately
+  if (isService || obj.type === 'access-role' || CONVERTED_ADDRESS_TYPES.has(obj.type)) return [];
+  return [`object "${obj.name}" of type ${obj.type || 'unknown'}`];
+}
+
+/**
+ * Lists the conditions of a rule that the converted policy would not enforce, so that
+ * emitting it active would make it match more than the source rule does.
+ */
+function unexpressedConditions(rule, uidMap) {
+  const reasons = [];
+  for (const [cell, label] of [['vpn', 'VPN community'], ['content', 'content'], ['time', 'time object'], ['install-on', 'install-on']]) {
+    const restricted = [rule[cell] || []].flat().filter(ref => !isUnrestricted(ref, uidMap));
+    if (restricted.length === 0) continue;
+    const names = restricted.map(ref => resolveUid(ref, uidMap)?.name || extractUidString(ref) || 'unknown');
+    reasons.push(`${label} ${names.join(', ')}`);
+  }
+  if (rule['service-negate'] === true) reasons.push('negated service');
+  const identityRefs = [...(rule.source || []), ...(rule.destination || [])];
+  if (identityRefs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
+  const seen = new Set();
+  for (const [cell, isService] of [['source', false], ['destination', false], ['service', true]]) {
+    reasons.push(...(rule[cell] || []).flatMap(ref => unexpressedObject(ref, uidMap, isService, seen)));
+  }
+  return reasons;
+}
+
 /**
  * ANDs the match of every enclosing inline-layer parent into a child rule's
  * src/dst/service. 'any' intersected with X is X; two different specific
  * lists, or any negation, cannot be represented, so the child fails closed.
  */
-function intersectInlineParents(rule, uidMap, warnings, ruleName, src, dst, svc) {
+function intersectInlineParents(rule, uidMap, warnings, src, dst, svc) {
   const match = { src, dst, svc, failed: false };
   const intersect = (childList, parentList) => {
     if (parentList.length === 1 && parentList[0] === 'any') return childList;
@@ -1040,11 +1089,6 @@ function intersectInlineParents(rule, uidMap, warnings, ruleName, src, dst, svc)
     match.src = intersect(match.src, resolveUidArray(parent.source, uidMap, warnings, `rule/${parentName}/source`));
     match.dst = intersect(match.dst, resolveUidArray(parent.destination, uidMap, warnings, `rule/${parentName}/destination`));
     match.svc = intersect(match.svc, resolveServiceArray(parent.service, uidMap, warnings));
-  }
-  if (match.failed) {
-    warnings.push(createWarning('warning', `rule/${ruleName}/inline-layer`,
-      `Rule "${ruleName}" is in an inline layer whose parent match cannot be combined with the rule match; rule deactivated`,
-      'Merge the inline layer parent conditions into this rule manually'));
   }
   return match;
 }
@@ -1103,7 +1147,20 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
       `Rule "${ruleName}" has an unresolved or unsupported action; converted as deny`,
       'Review the rule and set the intended action manually'));
   }
-  const parentMatch = intersectInlineParents(rule, uidMap, warnings, ruleName, srcAddrs, dstAddrs, serviceNames);
+  const parentMatch = intersectInlineParents(rule, uidMap, warnings, srcAddrs, dstAddrs, serviceNames);
+
+  const unexpressed = [rule, ...(rule._inlineParents || [])].flatMap(each => unexpressedConditions(each, uidMap));
+  if (parentMatch.failed) unexpressed.push('inline layer parent match that cannot be combined with the rule match');
+  // An "Inner Layer" parent that was not expanded would otherwise permit its whole match
+  if (rule['inline-layer'] || resolveUid(rule.action, uidMap)?.name === 'Inner Layer') {
+    unexpressed.push('inline layer that is missing from the export or refers to itself');
+  }
+  if (unexpressed.length > 0) {
+    const laterAllow = action === 'deny' ? '. It is a deny: a later allow rule could now pass that traffic' : '';
+    warnings.push(createWarning('warning', `rule/${ruleName}/unexpressed`,
+      `Rule "${ruleName}" deactivated — cannot express: ${[...new Set(unexpressed)].join('; ')}${laterAllow}`,
+      'Rewrite the condition by hand, or check the rule order, before enabling this policy'));
+  }
 
   // Resolve track/log
   const logEnabled = resolveTrack(rule.track, uidMap);
@@ -1137,7 +1194,7 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
     security_profiles: {},
     description: comments,
     tags: [],
-    disabled: !enabled || parentMatch.failed,
+    disabled: !enabled || unexpressed.length > 0,
     schedule: '',
     source_users: srcIdentities,
     _rule_index: ruleIndex,

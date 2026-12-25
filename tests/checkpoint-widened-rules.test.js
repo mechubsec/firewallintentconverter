@@ -1,0 +1,92 @@
+import { describe, it, expect } from 'vitest';
+import { parseCheckPointConfig } from '../src/parsers/checkpoint-parser.js';
+import { convertToSrxSetCommands } from '../src/converters/srx-converter.js';
+import { buildSrxXml } from '../src/converters/srx-xml-builder.js';
+
+const dictionary = (extra = []) => [
+  { uid: 'any', type: 'CpmiAnyObject', name: 'Any' },
+  { uid: 'acc', type: 'RulebaseAction', name: 'Accept' },
+  { uid: 'drp', type: 'RulebaseAction', name: 'Drop' },
+  { uid: 'inn', type: 'RulebaseAction', name: 'Inner Layer' },
+  { uid: 'web', type: 'host', name: 'web', 'ipv4-address': '192.0.2.10' },
+  { uid: 'net', type: 'network', name: 'inside', subnet4: '198.51.100.0', 'mask-length4': 24 },
+  { uid: 'https', type: 'service-tcp', name: 'https', port: '443' },
+  ...extra,
+];
+const rule = (overrides = {}) => ({
+  type: 'access-rule', name: 'r', source: ['any'], destination: ['web'], service: ['any'], action: 'acc', ...overrides,
+});
+const parse = (config, extra) => parseCheckPointConfig(JSON.stringify({ 'objects-dictionary': dictionary(extra), ...config }));
+const one = (overrides, extra, top = {}) => parse({ rulebase: [rule(overrides)], ...top }, extra);
+const messages = (warnings) => warnings.map((warning) => warning.message).join('\n');
+const byName = (result, name) => result.intermediateConfig.security_policies.find((policy) => policy.name === name);
+
+/** Asserts that rule `name` is deactivated in the intermediate config, set output and XML output. */
+const expectDeactivated = (result, name = 'r') => {
+  expect(byName(result, name).disabled).toBe(true);
+  const { commands } = convertToSrxSetCommands(structuredClone(result.intermediateConfig));
+  expect(commands).toContain(`deactivate security policies global policy ${name}`);
+  const { xml } = buildSrxXml(structuredClone(result.intermediateConfig), {});
+  expect(xml).toMatch(new RegExp(`<policy inactive="inactive">\\s*<name>${name}</name>`));
+};
+
+describe('Check Point rule cells that narrow a match', () => {
+  const community = { uid: 'vpn', type: 'vpn-community-star', name: 'Branches' };
+
+  it('deactivates an accept rule limited to a VPN community', () => {
+    const result = one({ vpn: ['vpn'] }, [community]);
+    expectDeactivated(result);
+    expect(messages(result.warnings)).toMatch(/Rule "r" deactivated.*VPN.*Branches/);
+  });
+
+  it('deactivates a negated service instead of matching only that service', () => {
+    const result = one({ service: ['https'], 'service-negate': true });
+    expectDeactivated(result);
+    expect(messages(result.warnings)).toMatch(/Rule "r" deactivated.*negated service/);
+  });
+
+  it('says a later allow could pass when a deny is deactivated', () => {
+    const result = one({ action: 'drp', service: ['https'], 'service-negate': true });
+    expectDeactivated(result);
+    expect(messages(result.warnings)).toMatch(/later allow rule could now pass/);
+  });
+
+  it('leaves Any and Policy Targets cells active', () => {
+    const result = one({ vpn: ['any'], content: ['any'], time: ['any'], 'install-on': ['pt'] },
+      [{ uid: 'pt', type: 'Global', name: 'Policy Targets' }]);
+    expect(byName(result, 'r').disabled).toBe(false);
+    expect(one({ vpn: 'Any' }).intermediateConfig.security_policies[0].disabled).toBe(false);
+  });
+
+  it.each([
+    ['content', { content: ['x'] }, { type: 'data-type-group', name: 'cards' }],
+    ['time object', { time: ['x'] }, { type: 'time', name: 'nights' }],
+    ['install-on', { 'install-on': ['x'] }, { type: 'simple-gateway', name: 'gw-branch' }],
+    ['access role', { source: ['x', 'net'] }, { type: 'access-role', name: 'admins' }],
+    ['Internet', { destination: ['x'] }, { type: 'Internet', name: 'All_Internet' }],
+    ['group with exclusion', { source: ['x'] }, { type: 'group-with-exclusion', name: 'most', include: 'net', except: 'web' }],
+    ['not converted', { destination: ['x'] }, { type: 'dynamic-object', name: 'dyn' }],
+  ])('deactivates a rule with a %s condition', (label, overrides, object) => {
+    const result = one(overrides, [{ uid: 'x', ...object }]);
+    expectDeactivated(result);
+    expect(messages(result.warnings)).toContain('Rule "r" deactivated');
+  });
+
+  it('finds an exclusion or unconverted member inside a group', () => {
+    const result = one({ action: 'drp', source: ['outer'] }, [
+      { uid: 'ex', type: 'group-with-exclusion', name: 'most', include: 'net', except: 'web' },
+      { uid: 'outer', type: 'group', name: 'outer', members: ['ex', 'outer'] },
+    ]);
+    expectDeactivated(result);
+  });
+
+  it.each(['source', 'destination', 'service'])('deactivates an unresolved %s UID', (cell) => {
+    const result = one({ action: 'drp', [cell]: ['missing-uid'] });
+    expect(byName(result, 'r').disabled).toBe(true);
+    expect(messages(result.warnings)).toMatch(/later allow rule could now pass/);
+  });
+
+  it('deactivates an Inner Layer rule whose layer is not in the export', () => {
+    expectDeactivated(one({ action: 'inn', 'inline-layer': 'nolayer' }));
+  });
+});
