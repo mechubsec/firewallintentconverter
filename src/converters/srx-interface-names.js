@@ -12,10 +12,12 @@
 export function withDefaultInterfaceMappings(config, userMappings = {}) {
   const defaults = Object.entries(config.metadata?.default_interface_mappings || {})
     .filter(([source]) => !Object.hasOwn(userMappings, source));
-  const taken = new Set(Object.values(userMappings).map((target) => String(target).split('.')[0]));
+  const users = Object.entries(userMappings).map(([source, target]) => [source.split('.')[0], String(target).split('.')[0]]);
+  const taken = new Set(users.map(([, port]) => port));
   const effective = { ...userMappings };
   const displaced = defaults.filter(([source, port]) => {
-    if (taken.has(port)) return true;
+    // A mapped VLAN of the same source port (vtnet0.100) does not push its parent away.
+    if (users.some(([parent, userPort]) => userPort === port && parent !== source)) return true;
     effective[source] = port;
     taken.add(port);
     return false;

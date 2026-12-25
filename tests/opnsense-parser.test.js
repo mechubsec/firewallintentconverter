@@ -4,7 +4,7 @@ import { parseOpnsenseConfig } from '../src/parsers/opnsense-parser.js';
 import { detectVendor } from '../src/parsers/parser-utils.js';
 import { convertToSrxSetCommands } from '../src/converters/srx-converter.js';
 import { buildSrxXml } from '../src/converters/srx-xml-builder.js';
-import { mapInterfaceName } from '../src/converters/srx-interface-names.js';
+import { mapInterfaceName, withDefaultInterfaceMappings } from '../src/converters/srx-interface-names.js';
 import { redactConfigSecrets } from '../public/utils/secret-detection.js';
 import { sanitizeConfig, parseConfig } from '../public/utils/engine.js';
 import { SAMPLE_CONFIGS } from '../public/components/sample-configs.jsx';
@@ -65,6 +65,13 @@ describe('aliases', () => {
     + alias('ports', 'port', '80\n8000:8010')
     + alias('off', 'host', '192.0.2.99', 0)
     + alias('loopA', 'host', 'loopB\n192.0.2.1') + alias('loopB', 'host', 'loopA');
+
+  it('keeps the ports of an alias that two nested aliases share', () => {
+    const shared = alias('dns', 'port', '53') + alias('a', 'port', '80\ndns') + alias('b', 'port', 'dns\n443') + alias('both', 'port', 'a\nb');
+    const result = parse({ aliases: shared, mvc: rule('r', { action: 'block', protocol: 'TCP', destination_port: 'both' }) });
+    expect(result.intermediateConfig.service_groups).toEqual([{ name: 'both-tcp', members: ['tcp-80', 'tcp-53', 'tcp-443'] }]);
+    expect(policy(result, 'r')).toMatchObject({ services: ['both-tcp'], disabled: false });
+  });
 
   it('resolves host, network, port and nested aliases', () => {
     const result = parse({ aliases, mvc: rule('r', { protocol: 'TCP', source_net: 'all_web', destination_port: 'ports' }) });
@@ -253,6 +260,15 @@ describe('interfaces, routes and leftovers', () => {
     expect(setOutput(result).join('\n')).toContain('ge-0/0/1 unit 5');
     const mapped = convertToSrxSetCommands(structuredClone(result.intermediateConfig), { vtnet1: 'ge-0/0/7' }, null, {}).commands;
     expect(mapped.join('\n')).toContain('ge-0/0/7 unit 5');
+  });
+
+  it.each([
+    ['its own VLAN', 'vtnet0.100', 'ge-0/0/0'],
+    ['a VLAN of another port', 'vtnet7.100', 'ge-0/0/2'],
+    ['another port', 'vtnet7', 'ge-0/0/2'],
+  ])('a default port mapped by the user to %s', (_, source, expected) => {
+    const config = { metadata: { default_interface_mappings: { vtnet0: 'ge-0/0/0', vtnet1: 'ge-0/0/1' } } };
+    expect(withDefaultInterfaceMappings(config, { [source]: 'ge-0/0/0.100' })).toMatchObject({ vtnet0: expected, vtnet1: 'ge-0/0/1' });
   });
 
   it('converts static routes and the default gateway, and lists what is not converted', () => {
