@@ -78,9 +78,8 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
     )),
   };
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
-  const ports = separateInterfacePorts(config, lagResolution.interfaceMappings);
-  interfaceMappings = ports.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings, ...ports.warnings];
+  interfaceMappings = lagResolution.interfaceMappings;
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
   };
@@ -189,7 +188,8 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
   buildScreenXml(config.screen_config, lines, identifierNames);
 
   // VPN / IPsec
-  buildVpnXml(config.vpn_tunnels, lines, identifierNames, interfaceMappings, warnings);
+  // Only the VPN guesses ports; everything else keeps source names until the user maps them.
+  buildVpnXml(config.vpn_tunnels, lines, identifierNames, separateInterfacePorts(config, interfaceMappings).interfaceMappings, warnings);
 
   // Syslog
   buildSyslogXml(config.syslog_config, lines);

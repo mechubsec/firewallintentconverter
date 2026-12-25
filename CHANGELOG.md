@@ -5,9 +5,10 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Security
-- Two interfaces no longer get the same SRX port. FortiGate `wan1` and `lan`, or `dmz`
-  and `internal1`, did, so one zone lost its interface or got the address of the other
-  one. A warning names each interface that moves to a free port.
+- Set commands no longer give two interfaces of one firewall the same SRX port, unless
+  you map them so. FortiGate `wan1` and `lan`, or `dmz` and `internal1`, shared one, and
+  a zone lost its interface or got the address of the other one. A warning names each
+  interface that moves to a free port.
 - SRX logical systems that you keep as a single config: a policy for zone `any` now
   covers only the zones of its own logical system, not those of all.
 - XML schedules keep different times per day. Each day got the first start time and the
