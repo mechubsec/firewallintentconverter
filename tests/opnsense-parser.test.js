@@ -532,3 +532,39 @@ describe('review: NAT order and silent drops', () => {
     expect(rules.map((item) => [item.name, item.dst_zones])).toEqual([['first', ['wan']], ['second', ['wan']]]);
   });
 });
+
+describe('review: secrets', () => {
+  const pem = '-----BEGIN OpenVPN Static key V1-----\nSEKRET123\n-----END OpenVPN Static key V1-----';
+  it.each([
+    ['an OpenVPN static key', `<StaticKeys><StaticKey><mode>auth</mode><key>${pem}</key></StaticKey></StaticKeys>`],
+    ['a key that starts on a new line', '<prv>\nSEKRET123</prv>'],
+    ['a password that starts with a space', '<password> SEKRET123</password>'],
+    ['a CDATA password', '<password><![CDATA[SEKRET123]]></password>'],
+    ['an ACME Cloudflare token', '<dns_cf_token>SEKRET123</dns_cf_token>'],
+    ['an ACME AWS secret', '<dns_aws_secret>SEKRET123</dns_aws_secret>'],
+    ['an ACME Cloudflare key', '<dns_cf_key>SEKRET123</dns_cf_key>'],
+    ['a plugin password', '<smtppassword>SEKRET123</smtppassword>'],
+  ])('redacts %s', (_, snippet) => {
+    const { text } = redactConfigSecrets(snippet);
+    expect(text).not.toContain('SEKRET123');
+    expect(XMLValidator.validate(`<a>${text}</a>`)).toBe(true);
+  });
+
+  it('leaves containers and public fields alone', () => {
+    const snippet = '<StaticKeys>\n  <StaticKey>\n    <mode>auth</mode>\n  </StaticKey>\n</StaticKeys><dns_cf_email>a@example.com</dns_cf_email><pubkey>abc</pubkey>';
+    expect(redactConfigSecrets(snippet).text).toBe(snippet);
+  });
+
+  it('never echoes URL credentials or query strings', () => {
+    const url = 'https://user:SEKRET123@example.com/list?token=SEKRET456';
+    const result = parse({
+      aliases: alias('h', 'host', url) + alias('p', 'port', url) + alias('g', 'geoip', url),
+      mvc: rule(`see ${url}`, { source_net: 'h', protocol: 'tcp', destination_port: url, gateway: url })
+        + rule('direct', { sequence: 2, source_net: url, os: url }),
+      nat: `<rule><interface>wan</interface><descr>${url}</descr><protocol>${url}</protocol><destination><address>${url}</address></destination></rule>`,
+      extra: `<staticroutes><route><network>${url}</network><gateway>${url}</gateway><descr>${url}</descr></route></staticroutes>`,
+    });
+    const everything = JSON.stringify(result) + setOutput(result).join('\n') + xmlOutput(result);
+    expect(everything).not.toMatch(/SEKRET/);
+  });
+});

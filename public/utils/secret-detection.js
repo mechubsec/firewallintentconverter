@@ -105,6 +105,18 @@ function fortigateBlockRegions(text, targetHeader) {
   return regions;
 }
 
+// Element text or CDATA with at least one non-space character, so containers are skipped.
+const XML_VALUE = '(\\s*(?:<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|[^<\\s])(?:<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|[^<])*)';
+const xmlElement = (names) => new RegExp(`(<(${names})>)${XML_VALUE}(</\\2>)`, 'gi');
+// Named elements, then plugin fields whose name says they hold a secret (ACME dns_* and the like).
+const OPNSENSE_KEY_ELEMENTS = [
+  'radius_secret|ldap_bindpw|subscription|privkey|privateKey|psk|shared_key|tls|proxy_passwd|omapikey|ddnsdomainkey',
+  'ddns_domain_key_secret|passphrase|auth_server_shared_secret2?|auth-gen-token-secret|rocommunity|authpass|privpass',
+  'oinkcode|wgkey|tlsauth|webhook',
+  '(?!(?:password|secret)>)[a-z0-9_]*(?:password|passwd|secret|token|apikey|authkey)',
+  '[a-z0-9]+(?:_[a-z0-9]+)*_(?:key|pass|pw)',
+].join('|');
+
 const SECRET_SYNTAXES = Object.freeze([
   syntax('xml-nested-key', 'key', 'KEY', /(<(?:pre-shared-key|api-key|auth-key|secret|key)>\s*<key>)([^<]+)(<\/key>)/gi, 2,
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
@@ -116,17 +128,20 @@ const SECRET_SYNTAXES = Object.freeze([
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
   syntax('xml-snmp-community', 'community', 'COMMUNITY', /(<community>)([^<]+)(<\/community>)/gi, 2,
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
-  // OPNsense config.xml credential elements. A value must start with a non-space so containers are skipped.
-  syntax('opnsense-xml-hash', 'hash', 'HASH', /(<(password|otp_seed)>)([^<\s][^<]*)(<\/\2>)/gi, 3,
+  // OPNsense config.xml credential elements.
+  syntax('opnsense-xml-hash', 'hash', 'HASH', xmlElement('password|otp_seed'), 3,
     (groups, placeholder) => groups[1] + placeholder + groups[4]),
-  syntax('opnsense-xml-key', 'key', 'KEY', /(<(radius_secret|ldap_bindpw|subscription|privkey|privateKey|psk|shared_key|tls|proxy_passwd|omapikey|ddnsdomainkey|ddns_domain_key_secret|passphrase|auth_server_shared_secret2?|auth-gen-token-secret|rocommunity|authpass|privpass)>)([^<\s][^<]*)(<\/\2>)/gi, 3,
+  syntax('opnsense-xml-key', 'key', 'KEY', xmlElement(OPNSENSE_KEY_ELEMENTS), 3,
     (groups, placeholder) => groups[1] + placeholder + groups[4]),
   // Case-sensitive <Key> (IPsec pre-shared key) and the <key> of an API key pair; other vendors' <key> is handled above.
-  syntax('opnsense-xml-psk', 'key', 'KEY', /(<Key>)([^<\s][^<]*)(<\/Key>)/g, 2,
+  syntax('opnsense-xml-psk', 'key', 'KEY', new RegExp(`(<Key>)${XML_VALUE}(</Key>)`, 'g'), 2,
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
-  syntax('opnsense-xml-api-key', 'key', 'KEY', /(<key>)([^<\s][^<]*)(<\/key>\s*<secret>)/g, 2,
+  syntax('opnsense-xml-api-key', 'key', 'KEY', new RegExp(`(<key>)${XML_VALUE}(</key>\\s*<secret>)`, 'g'), 2,
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
-  syntax('opnsense-xml-private-key', 'certificate', 'CERT', /(<(prv)>)([^<\s][^<]*)(<\/\2>)/gi, 3,
+  // OpenVPN static keys and other PEM secrets held in a plain <key>.
+  syntax('opnsense-xml-pem-key', 'key', 'KEY', /(<key>)(\s*-----BEGIN [A-Za-z0-9 ]*(?:PRIVATE KEY|Static key)[^<]*)(<\/key>)/gi, 2,
+    (groups, placeholder) => groups[1] + placeholder + groups[3]),
+  syntax('opnsense-xml-private-key', 'certificate', 'CERT', xmlElement('prv'), 3,
     (groups, placeholder) => groups[1] + placeholder + groups[4]),
 
   syntax('attribute-hash', 'hash', 'HASH', /(^|\n)(\s*(?:password|secret|pre-shared-key|auth-key)\s+")((?:\$)[^"]+)(")/gi, 3,

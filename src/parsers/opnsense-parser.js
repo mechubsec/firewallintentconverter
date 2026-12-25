@@ -78,7 +78,9 @@ const NOT_CONVERTED = [
 const text = (value) => (typeof value === 'string'
   ? value.replace(/&(?:amp|lt|gt|quot|apos|#13|#10);/g, (entity) => ENTITIES[entity]).trim()
   : '');
-const oneLine = (value) => text(value).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+/** URLs and user:password@host words can carry credentials, so they never reach the output. */
+const scrub = (value) => value.split(/(\s+)/).map((word) => (/:\/\/|:[^@]*@|\?.*=/.test(word) ? '[URL]' : word)).join('');
+const oneLine = (value) => scrub(text(value).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim());
 const list = (value) => text(value).split(',').map((item) => item.trim()).filter(Boolean);
 /** Legacy flags are presence flags (`<disabled/>`), MVC booleans are 0/1. */
 const flag = (node, key) => node?.[key] !== undefined && text(node[key]) !== '0';
@@ -244,7 +246,7 @@ function resolveAlias(context, name, stack = new Set()) {
     result.leaves = [];
     return done();
   };
-  if (type === 'geoip') return unresolved('geoip', entries);
+  if (type === 'geoip') return unresolved('geoip', entries.map(oneLine));
   // The URL can carry credentials, so it is never copied.
   if (['url', 'urltable', 'urljson'].includes(type)) return unresolved('feed', [name]);
   if (!['host', 'network', 'networkgroup'].includes(type) || entries.some((entry) => entry.startsWith('!'))) {
@@ -370,11 +372,11 @@ function resolveField(context, values, negated, family, label, conditions, notes
   const names = unique(results.flatMap((result) => result.names));
   if (negated && (values.length > 1 || results.some((result) => result.missing || result.partial || result.empty))) {
     conditions.push(`inverted ${label} over a list or an incomplete address (${values.join(', ')})`);
-    return { names: names.length > 0 ? names : values, negate: true };
+    return { names: names.length > 0 ? names : values.map(oneLine), negate: true };
   }
   if (names.length === 0) {
     conditions.push(`${label} ${values.join(', ')} matches nothing that is loaded`);
-    return { names: values, negate: negated };
+    return { names: values.map(oneLine), negate: negated };
   }
   return { names, negate: negated };
 }
@@ -428,7 +430,7 @@ function resolveServices(context, protocol, port, family, conditions) {
   const ports = port ? portList(context, port) : ['1-65535'];
   if (!ports || ports.length === 0) {
     conditions.push(`destination port "${port}" is unknown, disabled or empty`);
-    return [port];
+    return [oneLine(port)];
   }
   return proto.split('/').map((single) => {
     const members = ports.map((range) => addService(context, port ? `${single}-${range}` : `${single}-all`, { protocol: single, port_range: range }));
@@ -521,7 +523,7 @@ function resolveZones(context, rule, conditions, notes) {
   }
   if (zones.length > 0) return unique(zones);
   conditions.push(`no enabled interface (${rule.interfaces.join(', ')})`);
-  return unique(rule.interfaces);
+  return unique(rule.interfaces.map(oneLine));
 }
 
 /** Builds the intermediate policy (before direction splitting) for one source rule. */
@@ -1133,7 +1135,7 @@ export function parseOpnsenseConfig(configText) {
   const warnings = [];
   const context = {
     warnings,
-    warn: (element, message, suggestion = '') => warnings.push(createWarning('warning', element, message, suggestion)),
+    warn: (element, message, suggestion = '') => warnings.push(createWarning('warning', scrub(element), scrub(message), suggestion)),
     gateways: parseGateways(root),
     interfaces: new Map(),
     groups: new Map(),
