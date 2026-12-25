@@ -135,7 +135,7 @@ export default function useConfig() {
       }
 
       // If source is not PAN-OS, default to 'panos' platform view (shows the "from" tab)
-      if (['srx', 'srx_healthcheck', 'fortigate', 'cisco_asa', 'checkpoint', 'sonicwall', 'huawei_usg'].includes(effectiveVendor)) {
+      if (['srx', 'srx_healthcheck', 'fortigate', 'cisco_asa', 'checkpoint', 'sonicwall', 'huawei_usg', 'opnsense'].includes(effectiveVendor)) {
         uiDispatch({ type: 'SET_FIELD', field: 'platformView', value: 'panos' });
       }
 

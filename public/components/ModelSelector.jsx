@@ -70,10 +70,12 @@ export default function ModelSelector({
   const isCheckpointSource = sourceVendor === 'checkpoint';
   const isSonicwallSource = sourceVendor === 'sonicwall';
   const isHuaweiSource = sourceVendor === 'huawei_usg';
+  // OPNsense runs on arbitrary hardware, so there is no source model catalog.
+  const isOpnsenseSource = sourceVendor === 'opnsense';
 
   // Auto-detect source model on mount
   useEffect(() => {
-    if (intermediateConfig && !sourceModel) {
+    if (intermediateConfig && !sourceModel && !isOpnsenseSource) {
       let detected;
       if (isSrxSource) {
         detected = detectSrxModel(intermediateConfig);
@@ -125,7 +127,7 @@ export default function ModelSelector({
     }
   }, [selectedTarget, selectedLicense]);
 
-  const sourceModelsDb = isSrxSource ? SRX_SOURCE_MODELS : isFortigateSource ? FORTIGATE_SOURCE_MODELS : isCiscoSource ? CISCO_SOURCE_MODELS : isCheckpointSource ? CHECKPOINT_SOURCE_MODELS : isSonicwallSource ? SONICWALL_SOURCE_MODELS : isHuaweiSource ? HUAWEI_SOURCE_MODELS : PANOS_MODELS;
+  const sourceModelsDb = isSrxSource ? SRX_SOURCE_MODELS : isFortigateSource ? FORTIGATE_SOURCE_MODELS : isCiscoSource ? CISCO_SOURCE_MODELS : isCheckpointSource ? CHECKPOINT_SOURCE_MODELS : isSonicwallSource ? SONICWALL_SOURCE_MODELS : isHuaweiSource ? HUAWEI_SOURCE_MODELS : isOpnsenseSource ? {} : PANOS_MODELS;
   const sourceInfo = sourceModelsDb[selectedSource];
   const targetRaw = SRX_MODELS[selectedTarget];
   // Override ports when an SRX4700 port profile is selected
@@ -214,7 +216,7 @@ export default function ModelSelector({
           <div className="model-section">
             <StepHeader
               number={1}
-              title={`Source Firewall (${isSrxSource ? 'Juniper SRX' : isFortigateSource ? 'FortiGate' : isCiscoSource ? 'Cisco ASA/FTD' : isCheckpointSource ? 'Check Point' : isSonicwallSource ? 'SonicWall' : isHuaweiSource ? 'Huawei USG' : 'PAN-OS'})`}
+              title={`Source Firewall (${isSrxSource ? 'Juniper SRX' : isFortigateSource ? 'FortiGate' : isCiscoSource ? 'Cisco ASA/FTD' : isCheckpointSource ? 'Check Point' : isSonicwallSource ? 'SonicWall' : isHuaweiSource ? 'Huawei USG' : isOpnsenseSource ? 'OPNsense' : 'PAN-OS'})`}
               complete={!!selectedSource}
             />
 
@@ -232,7 +234,7 @@ export default function ModelSelector({
               value={selectedSource}
               onChange={(e) => setSelectedSource(e.target.value)}
             >
-              <option value="">-- Select {isSrxSource ? 'SRX' : isFortigateSource ? 'FortiGate' : isCiscoSource ? 'Cisco' : isCheckpointSource ? 'Check Point' : isSonicwallSource ? 'SonicWall' : isHuaweiSource ? 'Huawei' : 'PAN-OS'} Model (optional) --</option>
+              <option value="">-- Select {isSrxSource ? 'SRX' : isFortigateSource ? 'FortiGate' : isCiscoSource ? 'Cisco' : isCheckpointSource ? 'Check Point' : isSonicwallSource ? 'SonicWall' : isHuaweiSource ? 'Huawei' : isOpnsenseSource ? 'OPNsense' : 'PAN-OS'} Model (optional) --</option>
               {Object.entries(sourceGroups).map(([tier, models]) => (
                 <optgroup key={tier} label={tierLabel(tier)}>
                   {models.map(m => (

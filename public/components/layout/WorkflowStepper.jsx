@@ -11,7 +11,7 @@ import { hasConversionOutput } from '../../../src/conversion/conversion-output.j
 
 const VENDOR_DISPLAY = {
   panos: 'PAN-OS', srx: 'SRX', fortigate: 'FortiGate', cisco_asa: 'Cisco ASA',
-  checkpoint: 'Check Point', sonicwall: 'SonicWall', huawei_usg: 'Huawei USG',
+  checkpoint: 'Check Point', sonicwall: 'SonicWall', huawei_usg: 'Huawei USG', opnsense: 'OPNsense',
 };
 
 /**

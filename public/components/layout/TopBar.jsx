@@ -81,6 +81,7 @@ const VENDOR_NAMES = {
   checkpoint: 'Check Point',
   sonicwall: 'SonicWall',
   huawei_usg: 'Huawei USG',
+  opnsense: 'OPNsense',
   aws_sg: 'AWS Security Groups',
   azure_nsg: 'Azure NSG',
   gcp_fw: 'GCP Firewall',
