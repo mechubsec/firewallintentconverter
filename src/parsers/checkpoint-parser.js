@@ -70,6 +70,9 @@ export function parseCheckPointConfig(configText) {
 
   // 7. Parse NAT rulebase
   const natRules = parseNatRulebase(configJson, uidMap, autoNatRows, warnings);
+  // Junos needs distinct policy and rule names; Check Point does not
+  makeNamesUnique(securityPolicies, 'rule', warnings);
+  makeNamesUnique(natRules, 'nat', warnings);
 
   // 8. Derive zones from gateway topology
   const zones = deriveZones(configJson, uidMap, natRules.length > 0, warnings);
@@ -159,6 +162,27 @@ export function parseCheckPointConfig(configText) {
     warnings,
     parseStats: intermediateConfig.metadata,
   };
+}
+
+
+/** Renames repeated names to `name-2`, `name-3`, … skipping names another rule already has. */
+function makeNamesUnique(rules, element, warnings) {
+  const taken = new Set(rules.map(rule => rule.name));
+  const nextSuffix = new Map();
+  for (const rule of rules) {
+    const { name } = rule;
+    if (!nextSuffix.has(name)) {
+      nextSuffix.set(name, 2);
+      continue;
+    }
+    let suffix = nextSuffix.get(name);
+    while (taken.has(`${name}-${suffix}`)) suffix++;
+    nextSuffix.set(name, suffix + 1);
+    rule.name = `${name}-${suffix}`;
+    taken.add(rule.name);
+    warnings.push(createWarning('info', `${element}/${rule.name}`,
+      `Duplicate name "${name}" — renamed to "${rule.name}"`, 'Rename the rules if you need other names'));
+  }
 }
 
 
@@ -1022,6 +1046,10 @@ function flattenRulebase(rules, context, layerName, sectionName, openLayers) {
     } else if (type === 'access-rule') {
       // Attach section name for metadata (a copy: a shared layer is expanded once per parent)
       const rule = { ...item, _sectionName: sectionName, _layerName: layerName };
+      // A cell is normally a list; read a bare entry as that one entry, never as "any"
+      for (const cell of ['source', 'destination', 'service', 'install-on', 'vpn', 'content', 'time']) {
+        if (rule[cell] !== undefined && !Array.isArray(rule[cell])) rule[cell] = [rule[cell]];
+      }
       flat.push(rule);
 
       // Check for inline-layer and recurse if found
@@ -1133,6 +1161,9 @@ function unexpressedConditions(rule, uidMap) {
     reasons.push(`${label} ${names.join(', ')}`);
   }
   if (rule['service-negate'] === true) reasons.push('negated service');
+  for (const cell of ['source', 'destination', 'service']) {
+    if (Array.isArray(rule[cell]) && rule[cell].length === 0) reasons.push(`empty ${cell} cell`);
+  }
   const identityRefs = [rule.source || [], rule.destination || []].flat();
   if (identityRefs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
   const seen = new Set();
