@@ -23,7 +23,7 @@ export function applyGreenfieldAction(prevConfig, action, data) {
       updated.address_groups = [...(updated.address_groups || []), { name: data.name, members: data.members || [], description: data.description || '' }];
       break;
     case 'add_service':
-      updated.service_objects = [...(updated.service_objects || []), { name: data.name, protocol: data.protocol || 'tcp', port: data.port || '', description: data.description || '' }];
+      updated.service_objects = [...(updated.service_objects || []), { name: data.name, protocol: data.protocol || 'tcp', port_range: data.port || '', description: data.description || '' }];
       break;
     case 'add_policy': {
       const idx = (updated.security_policies?.length || 0) + 1;

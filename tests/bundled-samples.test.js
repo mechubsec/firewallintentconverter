@@ -15,8 +15,7 @@ describe('bundled samples', () => {
     expect((await convert(key, 'set')).commands.length).toBeGreaterThan(0);
   });
 
-  // Cloud samples still stop on catalog coverage in XML; tracked separately.
-  it.each(Object.keys(SAMPLE_CONFIGS).filter(key => !/^(gcp|aws|azure)_/.test(key)))('%s converts to XML', async (key) => {
+  it.each(Object.keys(SAMPLE_CONFIGS))('%s converts to XML', async (key) => {
     expect((await convert(key, 'xml')).xml).toContain('<configuration>');
   });
 });

@@ -186,7 +186,7 @@ function buildServices(protocol, dstPorts, srcPorts, serviceObjects, serviceObje
       const svcName = proto === 'icmp' ? 'icmp' : `${proto}/${sourcePort ? `${sourcePort}:` : ''}${port}`;
       if (!serviceObjectSet.has(svcName)) {
         serviceObjectSet.add(svcName);
-        serviceObjects.push({ name: svcName, protocol: proto, port, source_port: proto === 'icmp' ? '' : sourcePort });
+        serviceObjects.push({ name: svcName, protocol: proto, port_range: port, source_port: proto === 'icmp' ? '' : sourcePort });
       }
       names.push(svcName);
     }

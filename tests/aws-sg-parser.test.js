@@ -27,7 +27,7 @@ describe('AWS security group parser', () => {
       perm({ IpProtocol: 'icmp', FromPort: 3, ToPort: 1 }),
     ]);
     const icmpServices = intermediateConfig.service_objects.filter(svc => svc.protocol === 'icmp');
-    expect(icmpServices.map(svc => svc.port)).toEqual(['', '', '']);
+    expect(icmpServices.map(svc => svc.port_range)).toEqual(['', '', '']);
     expect(icmpServices.find(svc => svc.icmp_type === '8')).toBeDefined();
     expect(icmpServices.find(svc => svc.icmp_code === '1')).toMatchObject({ icmp_type: '3' });
     expect(commands).toContain('set applications application icmp-8 icmp-type 8');

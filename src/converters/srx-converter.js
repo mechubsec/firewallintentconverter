@@ -931,10 +931,10 @@ function convertServiceObjects(services, commands, warnings, summary, identifier
   for (let serviceIndex = 0; serviceIndex < services.length; serviceIndex += 1) {
     const svc = services[serviceIndex];
     const protocol = svc.protocol || 'tcp';
-    const port = svc.port_range || '';
+    const port = svc.port_range || svc.port || '';
 
     // Check if this service maps to a predefined Junos application
-    const predefApp = isPredefEquivalent(svc.name, protocol, port);
+    const predefApp = isPredefEquivalent(svc.name, protocol, port, svc.source_port);
     if (predefApp) {
       predefServiceMap.set(svc.name, predefApp);
       commands.push(`# Skipped: "${svc.name}" (${protocol}/${port}) → predefined ${predefApp}`);

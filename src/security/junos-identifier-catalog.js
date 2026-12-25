@@ -617,13 +617,17 @@ function addResolvedApplicationUse(state, sourceName, referencePath, options = {
     addApplicationReference(state.collector, state.device, sourceName, referencePath);
     return;
   }
+  const isJunosName = !options.service
+    && ['srx', 'greenfield', 'srx_healthcheck'].includes(state.sourceVendor);
   const alias = state.applicationAliases.get(sourceName);
-  if (alias) {
+  // The App-ID "ssh" is not the service object that somebody named "ssh"
+  const isAppIdOfSameName = alias?.isService && !options.service && !isJunosName
+    && mapAppToJunos(sourceName, state.sourceVendor);
+  if (alias && !isAppIdOfSameName) {
     addApplicationReference(state.collector, state.device, sourceName, referencePath, alias);
     return;
   }
-  if (!options.service
-      && ['srx', 'greenfield', 'srx_healthcheck'].includes(state.sourceVendor)) {
+  if (isJunosName) {
     addPassthroughApplicationUse(
       state,
       sourceName,
@@ -770,6 +774,7 @@ function collectApplications(config, state) {
     applicationAliases.set(item.name, {
       bindingSourceName: setIdentity,
       compatibleKinds: ['application-set'],
+      isService: kind === 'service',
     });
     collector.addGenerated({
       catalogKey: JUNOS_IDENTIFIER_CATALOG.APPLICATION,
@@ -812,8 +817,8 @@ function collectApplications(config, state) {
   for (let index = 0; index < (config.service_objects || []).length; index += 1) {
     const item = config.service_objects[index];
     const protocol = item.protocol || 'tcp';
-    const port = item.port_range || '';
-    const predefined = isPredefEquivalent(item.name, protocol, port);
+    const port = item.port_range || item.port || '';
+    const predefined = isPredefEquivalent(item.name, protocol, port, item.source_port);
     if (predefined) {
       applicationAliases.set(item.name, {
         literalOutputName: predefined,
@@ -839,6 +844,7 @@ function collectApplications(config, state) {
     applicationAliases.set(item.name, {
       bindingSourceName: item.name,
       compatibleKinds: ['application'],
+      isService: true,
     });
   }
 

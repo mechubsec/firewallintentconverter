@@ -57,7 +57,7 @@ describe('GCP implied rules (#154)', () => {
     expect(commands).toContain(policyLine('Implicit-GCP-deny-ingress-vpc1', 'then deny'));
     // Control: the parsed allow rule is a permit, not a deny, and keeps its service.
     expect(commands).toContain(policyLine('allow-ssh', 'then permit'));
-    expect(commands).toContain(policyLine('allow-ssh', 'match application tcp-22'));
+    expect(commands).toContain(policyLine('allow-ssh', 'match application junos-ssh'));
   });
 
   describe('ordering', () => {

@@ -29,6 +29,30 @@ All notable changes to this project will be documented in this file.
   `TCP` in capitals is read.
 - SRX class-of-service rates in percent keep their number.
 - EVPN output no longer repeats `vrf-target` as `vrf-import` and `vrf-export`.
+- Custom services no longer change into a predefined application with other ports.
+  Convert configs again that use one of these:
+  - a service that limits the source port. It became, for example, `junos-https`
+    and allowed any source port (PAN-OS, FortiGate, ASA, Huawei, SRX)
+  - an Azure rule with a source port. Source port 5000 to port 8080 opened ports
+    5000-8080
+  - a service with a standard name but other ports. `ssh` on TCP 2222 became port 22,
+    and `http` on TCP 80 and 8080 became port 80 only, also in deny rules
+
+### Fixed
+- XML output works for AWS, Azure and GCP configs, and defines every application
+  that a rule uses.
+- SRX configs with a custom application on a non-standard port convert. They stopped
+  with an error.
+- Check Point rules with a source port on a standard port convert. They were
+  deactivated.
+- Services added in the greenfield interview keep their port.
+
+### Changed
+- Cloud rules for a standard port use the predefined application, such as
+  `junos-https` instead of `tcp-443`.
+- Services with several ports or a port range, such as `RTSP` or `H323` in FortiGate,
+  become custom applications with exactly those ports. These set no
+  `application-protocol`: add it if the traffic needs a Junos ALG.
 
 ## [1.5.0] - 2026-12-25
 
@@ -244,6 +268,7 @@ OPNsense import has not been checked against a real firewall either.
     interface instead of an address
   - SRX and Huawei configs with a schedule that gives seconds (`08:00:00`)
   - SRX configs with logical systems that use the same zone name
+  - SRX configs with a custom application on a non-standard port
   - AWS, Azure and GCP configs with a custom port, for XML output
 
 ## [1.4.1] - 2026-11-12
