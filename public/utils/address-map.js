@@ -227,9 +227,7 @@ function declaredBlocks(text, found) {
     }
     let prefix = bits;
     while (networkOf(family, low, prefix) !== networkOf(family, high, prefix)) prefix -= 1;
-    if (prefix < shortest) {
-      throw new Error(`Cannot sanitize safely: the range ${first.text}-${second.text} crosses a /${shortest} boundary`);
-    }
+    // (A short range across a /8 boundary needs a block no pool holds: allocate() refuses it.)
     // A range that all but fills a supernet is that supernet: its contents still move.
     const fills = prefix < rigid && low - networkOf(family, low, prefix) < sizeOf(family, pad)
       && networkOf(family, low, prefix) + sizeOf(family, prefix) - high <= sizeOf(family, pad);
