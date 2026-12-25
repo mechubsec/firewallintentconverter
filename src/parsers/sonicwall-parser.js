@@ -120,7 +120,10 @@ function parseJsonFormat(text, warnings) {
   const declaredServices = new Set([...safeArray(config.service_objects), ...serviceGroups]
     .map(entry => entry.name).filter(Boolean));
   const securityPolicies = parseJsonAccessRules(config, warnings);
-  const natRules = parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings);
+  const natRules = parseJsonNatPolicies(config, {
+    serviceObjects, declaredServices, addressObjects, addressGroups,
+    ...natTopology(interfaces, [...zones, ...securityPolicies.flatMap(policy => [...policy.src_zones, ...policy.dst_zones])]),
+  }, warnings);
   const staticRoutes = parseJsonRoutePolicies(config, addressObjects, warnings);
 
   deactivateUnfaithfulRules(securityPolicies, {
@@ -996,7 +999,8 @@ function deactivateUnfaithfulRules(policies, objects, warnings) {
  * Parses NAT policies from SonicWall JSON export.
  * Handles source NAT (masquerade/pool), destination NAT, and combined cases.
  */
-function parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings) {
+function parseJsonNatPolicies(config, context, warnings) {
+  const { serviceObjects, declaredServices } = context;
   const natRules = [];
   const natPolicies = config.nat_policies;
   let ruleIndex = 1;
@@ -1026,9 +1030,16 @@ function parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings
     } else if (ipv6Set.has(rule) && resolveNatAddress(source) === 'any' && resolveNatAddress(destination) === 'any') {
       reason = 'an IPv6-only any-to-any match would also take IPv4';
     }
+    const srcZone = natZone(rule.inbound, context);
+    const dstZone = natZone(rule.outbound, context);
+    const interfaceNat = isInterfaceNat(rule, dstZone, context);
+    if (!reason) reason = natReferenceProblem(rule, source, destination, { srcZone, dstZone, interfaceNat }, context);
     if (reason) {
+      const label = field => (Array.isArray(field) ? 'a list' : resolveNatAddress(field));
+      const exposed = isSwitchedOff(rule) ? ''
+        : `. Traffic it matched (source ${label(source)}, destination ${label(destination)}) may now be translated by a later NAT policy`;
       warnings.push(createWarning('warning', `nat/${name}`,
-        `NAT policy "${name}" not converted: ${reason}`,
+        `NAT policy "${name}" not converted: ${reason}${exposed}`,
         'Check NAT order and add the rule by hand if it is needed'));
       ruleIndex++;
       continue;
@@ -1039,9 +1050,13 @@ function parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings
         'Add the reverse-direction NAT rule by hand'));
     }
 
-    // Determine inbound/outbound zones
-    const srcZone = rule.inbound || '';
-    const dstZone = rule.outbound || '';
+    for (const [value, zone] of [[rule.inbound, srcZone], [rule.outbound, dstZone]]) {
+      if (context.zoneByInterface.has(value) && context.interfaceCount.get(zone) > 1) {
+        warnings.push(createWarning('warning', `nat/${name}`,
+          `NAT policy "${name}" names interface ${value}, but the NAT rule covers all of zone ${zone}`,
+          'Narrow the rule if the other interfaces in the zone must not be translated this way'));
+      }
+    }
 
     // Original source/destination addresses
     const origSrc = resolveNatAddress(source);
@@ -1066,7 +1081,7 @@ function parseJsonNatPolicies(config, serviceObjects, declaredServices, warnings
     if (srcTranslated) {
       const xlatedName = xlatedSrc;
       // Check if translating to an interface IP (e.g., "X1 IP")
-      if (typeof xlatedName === 'string' && xlatedName.match(/^X\d+\s+IP$/i)) {
+      if (interfaceNat) {
         translated_src = { type: 'interface', addresses: [] };
       } else {
         translated_src = { type: 'dynamic-ip-pool', addresses: [xlatedName] };
@@ -1189,7 +1204,10 @@ function parseCliFormat(text, warnings) {
   const declaredServices = new Set([
     ...[...serviceObjects, ...serviceGroups].map(entry => entry.name), ...skippedServices,
   ]);
-  const natRules = parseCliNatPolicies(lines, serviceObjects, declaredServices, warnings);
+  const natRules = parseCliNatPolicies(lines, {
+    serviceObjects, declaredServices, addressObjects, addressGroups,
+    ...natTopology(parseCliInterfaceZones(lines), securityPolicies.flatMap(policy => [...policy.src_zones, ...policy.dst_zones])),
+  }, warnings);
   deactivateUnfaithfulRules(securityPolicies, {
     addressObjects, addressGroups, serviceObjects, serviceGroups, declaredServices,
   }, warnings);
@@ -1555,7 +1573,7 @@ function parseCliAccessRules(lines, warnings) {
  *         destination <ref> translated-destination <ref> service <ref> translated-service <ref>
  * The older `original-source` / `original-destination` spelling is also read.
  */
-function parseCliNatPolicies(lines, serviceObjects, declaredServices, warnings) {
+function parseCliNatPolicies(lines, context, warnings) {
   const policies = { ipv4: [], ipv6: [] };
   const references = ['source', 'destination', 'service', 'translated-source', 'translated-destination', 'translated-service'];
 
@@ -1600,7 +1618,7 @@ function parseCliNatPolicies(lines, serviceObjects, declaredServices, warnings) 
     policies[family].push(rule);
   }
 
-  return parseJsonNatPolicies({ nat_policies: policies }, serviceObjects, declaredServices, warnings);
+  return parseJsonNatPolicies({ nat_policies: policies }, context, warnings);
 }
 
 /**
@@ -1698,6 +1716,92 @@ function resolveNatAddress(field) {
   if (field.group) return field.group;
   if (typeof field === 'string') return field;
   return 'any';
+}
+
+/** Interface-to-zone facts NAT needs: SonicOS NAT names interfaces, SRX rule-sets name zones. */
+function natTopology(interfaces, zones) {
+  const zoneByInterface = new Map();
+  const interfaceCount = new Map();
+  for (const iface of interfaces) {
+    if (!iface.zone || !iface.name) continue;
+    zoneByInterface.set(iface.vlan ? `${iface.name}:V${iface.vlan}` : iface.name, iface.zone);
+    interfaceCount.set(iface.zone, (interfaceCount.get(iface.zone) || 0) + 1);
+  }
+  const knownZones = new Set([...zones.map(zone => zone.name ?? zone), ...zoneByInterface.values()]);
+  return { zoneByInterface, interfaceCount, knownZones };
+}
+
+/** The zone behind a NAT inbound/outbound value: '' for any, null when unknown. */
+function natZone(field, { zoneByInterface, knownZones }) {
+  if (field === undefined || field === '' || field?.any === true) return '';
+  const value = typeof field === 'string' ? field : field?.name;
+  if (value === 'any') return 'any';
+  if (zoneByInterface.has(value)) return zoneByInterface.get(value);
+  return knownZones.has(value) ? value : null;
+}
+
+/**
+ * True when the translated source is an interface's own address ("X1 IP",
+ * "WAN Primary IP") and the policy provably leaves through that interface.
+ */
+function isInterfaceNat(rule, dstZone, { zoneByInterface, interfaceCount, addressObjects }) {
+  const name = resolveNatAddress(rule.translated_source);
+  const found = /^(.+) IP$/i.exec(String(name));
+  if (!found || addressObjects.some(obj => obj.name === name)) return false;
+  const [, port] = found;
+  if (rule.outbound === port) return true;
+  const zone = port === 'WAN Primary' ? 'WAN' : zoneByInterface.get(port);
+  return Boolean(zone) && dstZone === zone && interfaceCount.get(zone) === 1;
+}
+
+const IP_LITERAL = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-fA-F]*:[0-9a-fA-F:]+)(\/\d{1,3})?$/;
+
+/** Why a NAT policy's zones or addresses cannot be converted, or ''. */
+function natReferenceProblem(rule, source, destination, { srcZone, dstZone, interfaceNat }, context) {
+  if (srcZone === null) return `the zone of inbound "${rule.inbound}" is unknown`;
+  if (dstZone === null) return `the zone of outbound "${rule.outbound}" is unknown`;
+
+  const { addressObjects, addressGroups } = context;
+  const objects = new Map(addressObjects.map(obj => [obj.name, obj]));
+  const badGroups = incompleteGroups(addressGroups, member => objects.has(member));
+  const groups = new Set(addressGroups.map(group => group.name));
+  for (const [side, field] of [['source', source], ['destination', destination]]) {
+    const name = resolveNatAddress(field);
+    const known = name === 'any' || name === 'original' || IP_LITERAL.test(name)
+      || objects.has(name) || (groups.has(name) && !badGroups.has(name));
+    if (!known) return `its ${side} "${name}" is missing or incomplete`;
+  }
+  // Translation targets must be plain addresses; anything else would fail or become interface NAT.
+  for (const [side, types] of [['source', ['host', 'network', 'range']], ['destination', ['host', 'network']]]) {
+    const field = rule[`translated_${side}`];
+    if (isOriginal(field) || (side === 'source' && interfaceNat)) continue;
+    const name = resolveNatAddress(field);
+    if (!IP_LITERAL.test(name) && !types.includes(objects.get(name)?.type)) {
+      return `its translated ${side} "${name}" is not a known address, or the egress interface cannot be proved`;
+    }
+  }
+  return '';
+}
+
+/**
+ * Reads each CLI interface's zone from its `ip-assignment <zone> <mode>` line.
+ */
+function parseCliInterfaceZones(lines) {
+  const interfaces = [];
+  let current = null;
+  for (const line of lines) {
+    const words = cliTokens(line).map(token => token.value);
+    if (words.length === 0) continue;
+    if (!/^\s/.test(line)) {
+      current = words[0].toLowerCase() === 'interface' && words[1]
+        ? { name: words[1], vlan: words[2]?.toLowerCase() === 'vlan' ? words[3] : '' } : null;
+    }
+    if (current && words[0].toLowerCase() === 'ip-assignment' && words[1]) {
+      interfaces.push({ ...current, zone: words[1] });
+      current = null;
+    }
+  }
+  return interfaces;
 }
 
 /** Ports of the SonicOS built-in services NAT policies commonly name. */

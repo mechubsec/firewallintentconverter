@@ -53,6 +53,11 @@ access-rule ipv6 from LAN to WAN action allow source address name v6host port an
     users included all
     connection-limit source threshold 128
     exit
+interface X1
+    ip-assignment WAN static
+        ip 203.0.113.1
+        exit
+    exit
 nat-policy ipv4 inbound X1 outbound any source any translated-source original destination name "Public" translated-destination name Server service name "App" translated-service original
 `;
 
