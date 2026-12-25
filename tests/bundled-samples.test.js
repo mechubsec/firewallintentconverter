@@ -71,7 +71,9 @@ describe('bundled logical-systems sample', () => {
     expect(set).toMatch(/security-zone LS-DC-trust/);
     expect(set).toMatch(/policy Allow-Outbound match from-zone LS-BRANCH-trust$/m);
     expect(set).toMatch(/policy Allow-Inbound-HTTPS match to-zone LS-BRANCH-trust$/m);
-    expect(set).not.toMatch(/(from|to)-zone (LS-DC-)?trust$/m);
+    expect(set).not.toMatch(/(from|to)-zone trust$/m);
+    expect(set).not.toMatch(/policy Allow-\S+ match (from|to)-zone LS-DC-trust$/m);
+    expect(set).toMatch(/^set security policies global policy Implicit-Default-Deny-LS-DC\S* match from-zone LS-DC-trust$/m);
     const xml = (await convert('srx_logicalsystems', 'xml')).xml;
     expect(xml).toContain('<name>LS-BRANCH-trust</name>');
     expect(xml).toContain('<name>LS-DC-trust</name>');

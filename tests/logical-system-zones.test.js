@@ -70,6 +70,18 @@ describe('single-config conversion of clashing logical-system zones', () => {
     const result = separateLogicalSystemZones(config).config;
     expect(result.zones.map(zone => zone.name)).toEqual(['A-trust-2', 'B-trust', 'A-trust']);
     expect(result.security_policies[0].src_zones).toEqual(['A-trust-2']);
+    expect(result.security_policies[0].dst_zones).toEqual(['A-trust-2']);
+  });
+
+  it.each([[['any']], [[]]])('limits a policy for zones %j to the zones of its own logical system', (zones) => {
+    const { config } = separateLogicalSystemZones({
+      zones: [
+        { name: 'lan', _logical_system: 'A' }, { name: 'wan', _logical_system: 'A' },
+        { name: 'servers', _logical_system: 'B' },
+      ],
+      security_policies: [{ name: 'p', _logical_system: 'A', src_zones: ['lan'], dst_zones: zones }],
+    });
+    expect(config.security_policies[0].dst_zones).toEqual(['lan', 'wan']);
   });
 
   it('leaves a config without clashes alone', () => {
