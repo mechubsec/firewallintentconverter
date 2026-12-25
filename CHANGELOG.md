@@ -33,6 +33,10 @@ All notable changes to this project will be documented in this file.
   changed text is sanitized, a merge slot is parsed or removed, or merge mode
   changes. Parsing or sanitizing unchanged hidden text keeps its originals, also
   after a rule edit, a save and a reload.
+- Merge mode could link two logical systems over zones that have nothing in
+  common, because each config's first zone was hidden as `zone-0`, and miss a
+  zone they do share. Check the `lt-` interfaces of merged output exported
+  from the page.
   Edited hidden text is refused, because the names and addresses behind its
   placeholders would be lost: change the original configuration instead.
 - A project saved by an earlier version is recognised: exports warn that its

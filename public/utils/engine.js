@@ -220,9 +220,12 @@ export function sanitizeConfig(configText, otherTables = []) {
     email: 0, url: 0, description: 0, interface: 0,
   };
 
-  // Name placeholders continue after those of other merge slots.
-  for (const { type, placeholder } of otherTables.flat()) {
+  // Name placeholders continue after those of other merge slots, but a name that another slot
+  // also has keeps its placeholder: links between logical systems are found by zone name.
+  const shared = new Map();
+  for (const { type, placeholder, original } of otherTables.flat()) {
     if (type !== 'zone' && type !== 'object' && type !== 'interface') continue;
+    shared.set(`${type}/${original}`, placeholder);
     counter[type] = Math.max(counter[type], Number(placeholder.slice(placeholder.lastIndexOf('-') + 1)) + 1);
   }
 
@@ -254,8 +257,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     if (ZONE_SKIP.has(original.toLowerCase())) return null;
     if (isSanitized(original)) return null;
     if (zoneMap.has(original)) return zoneMap.get(original);
-    const idx = counter.zone++;
-    const placeholder = `zone-${idx}`;
+    const placeholder = shared.get(`zone/${original}`) ?? `zone-${counter.zone++}`;
     zoneMap.set(original, placeholder);
     replacements.push({ type: 'zone', placeholder, original, restore: true });
     return placeholder;
@@ -267,8 +269,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     // PAN-OS names interface addresses in <entry name="...">: those are values, not objects.
     if (isAddressLiteral(original)) return null;
     if (objectMap.has(original)) return objectMap.get(original);
-    const idx = counter.object++;
-    const placeholder = `obj-${idx}`;
+    const placeholder = shared.get(`object/${original}`) ?? `obj-${counter.object++}`;
     objectMap.set(original, placeholder);
     replacements.push({ type: 'object', placeholder, original, restore: true });
     return placeholder;
@@ -278,8 +279,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     if (STRUCTURAL_INTF_RE.test(original)) return null;
     if (isSanitized(original)) return null;
     if (interfaceMap.has(original)) return interfaceMap.get(original);
-    const idx = counter.interface++;
-    const placeholder = `intf-${idx}`;
+    const placeholder = shared.get(`interface/${original}`) ?? `intf-${counter.interface++}`;
     interfaceMap.set(original, placeholder);
     replacements.push({ type: 'interface', placeholder, original, restore: true });
     return placeholder;

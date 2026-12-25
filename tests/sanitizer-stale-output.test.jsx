@@ -278,6 +278,22 @@ describe('merge mode', () => {
     expect(after.sanitizationTable).toEqual(before.sanitizationTable);
   });
 
+  it.each([
+    ['links the zone two slots share, wherever it stands', ['branch-a', 'dmz-shared'], ['dmz-shared', 'branch-b'], 1],
+    ['does not link different zones', ['branch-a', 'core-a'], ['branch-b', 'core-b'], 0],
+  ])('%s', async (_, first, second, count) => {
+    const zones = names => names.map((name, unit) => `set security zones security-zone ${name} interfaces ge-0/0/${unit}.0`).join('\n');
+    store.state.merge = { ...merge.initialState, mergeMode: true, crossLsLinks: null, configSlots: [{ ...slot(zones(first)), lsName: 'A' }, { ...slot(zones(second)), lsName: 'B' }] };
+    await appProp('onParseSlot')(0);
+    await vi.waitFor(() => expect(store.state.merge.crossLsLinks).toEqual([]));
+    store.state.merge = { ...store.state.merge, crossLsLinks: null };
+    await appProp('onParseSlot')(1);
+    await vi.waitFor(() => expect(store.state.merge.crossLsLinks).not.toBeNull());
+    expect(store.state.merge.crossLsLinks).toHaveLength(count);
+    convert();
+    for (const link of store.state.merge.crossLsLinks) expect(render(useExportRestore)(`zone ${link.sharedZone}`)).toMatchObject({ problem: null, text: 'zone dmz-shared' });
+  });
+
   it('refuses to parse the edited hidden text of a slot and changes nothing', async () => {
     await merging();
     const { sanitizationTable, intermediateConfig, configText } = store.state.merge.configSlots[0];
