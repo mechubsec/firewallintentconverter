@@ -288,8 +288,8 @@ describe('Check Point static NAT', () => {
   });
 
   it('uses the earliest overlapping rule when the public object is an address range', () => {
-    const named = { ...hideRule('names-public', 'h3', 'in-range') };
-    const lowLater = hideRule('low-later', 'h3', 'low-host');
+    const named = { ...hideRule('names-public', 'h3', 'inrange') };
+    const lowLater = hideRule('low-later', 'h3', 'lowhost');
     const { intermediateConfig, warnings } = convert([named, outboundRow({ 'translated-source': 'pubrange' }), inboundRow({ 'original-destination': 'pubrange' }), lowLater]);
     expect(intermediateConfig.nat_rules.some((rule) => rule.type === 'static')).toBe(false);
     expect(warnings.some((item) => item.element === 'nat/destination/web-in' && item.message.includes('"names-public"'))).toBe(true);

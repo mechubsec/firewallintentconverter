@@ -26,7 +26,7 @@ describe('Check Point inline layers', () => {
     const policies = parse([
       rule({ uid: 'p', name: 'parent', source: ['netA'], action: 'inn', 'inline-layer': 'lay' }),
     ], [layer([rule({ uid: 'c', name: 'child', destination: ['hC'], action: 'acc' })])]);
-    expect(policies.map(p => p.name)).toEqual(['child']);
+    expect(policies.map(p => p.name)).toEqual(['child', 'parent cleanup']);
     expect(policies[0].src_addresses).toEqual(['netA']);
     expect(policies[0].dst_addresses).toEqual(['hostC']);
     expect(policies[0].disabled).toBe(false);
@@ -40,6 +40,24 @@ describe('Check Point inline layers', () => {
     }));
     expect(intermediateConfig.security_policies[0].disabled).toBe(true);
     expect(warnings.some(w => /inline layer/i.test(w.message))).toBe(true);
+  });
+
+  it.each([
+    ['accept, which a partial export deactivates', 'acc', 2, ['OFF rest', 'on parent cleanup']],
+    ['accept in a complete export', 'acc', 1, ['on rest']],
+    ['drop, which stays active', 'drp', 2, ['on rest']],
+  ])('drops the rest of a layer that ends in a catch-all %s', (_, action, from, expected) => {
+    const policies = parse([
+      rule({ uid: 'p', name: 'parent', source: ['netA'], action: 'inn', 'inline-layer': 'lay' }),
+      rule({ uid: 'l', name: 'later', action: 'acc' }),
+    ], [{ ...layer([rule({ uid: 'r', name: 'rest', action })]), from, to: from, total: from }]);
+    expect(policies.map(policy => `${policy.disabled ? 'OFF' : 'on'} ${policy.name}`)).toEqual([...expected, 'on later']);
+  });
+
+  it('keeps the rules of a disabled parent disabled', () => {
+    const policies = parse([rule({ uid: 'p', name: 'parent', source: ['netA'], action: 'inn', 'inline-layer': 'lay', enabled: false })],
+      [layer([rule({ uid: 'c', name: 'child', destination: ['hC'], action: 'acc' })])]);
+    expect(policies.map(policy => [policy.name, policy.disabled])).toEqual([['child', true], ['parent cleanup', true]]);
   });
 
   it('denies an unresolved action instead of allowing', () => {
