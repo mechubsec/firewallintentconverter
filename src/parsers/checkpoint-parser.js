@@ -1132,7 +1132,9 @@ function expandInlineLayer(parent, context, layerName, sectionName, openLayers) 
   const last = layer.rulebase.flatMap(entry => entry?.rulebase || [entry]).at(-1);
   const endsInCatchAll = last?.type === 'access-rule' && last.enabled !== false && !last['inline-layer']
     && ['source', 'destination', 'service'].every(cell => [last[cell] || []].flat().every(entry => isUnrestricted(entry, context.uidMap)))
-    && unexpressedConditions(last, context.uidMap).length === 0;
+    && unexpressedConditions(last, context.uidMap).length === 0
+    // An allow of a partial export is deactivated, so it does not end the layer
+    && !(Number(layer.from) > 1 && resolveAction(last.action, context.uidMap) === 'allow');
   if (layer['implicit-cleanup-action'] === 'accept') {
     if (!endsInCatchAll) {
       context.warnings.push(createWarning('warning', `rule/${parent.name || 'Rule'}/inline-layer`,
@@ -1448,6 +1450,17 @@ function parseNatRulebase(configJson, uidMap, autoNatRows, warnings) {
 }
 
 /**
+ * Whether a row without the auto-generated flag can be the automatic one of the object in `cell`:
+ * the same method, for any peer and service. A narrower row leaves traffic to the automatic one.
+ */
+function looksAutomatic(row, cell, uidMap) {
+  const settings = resolveUid(row[cell], uidMap)?.['nat-settings'];
+  const peer = cell === 'original-source' ? 'original-destination' : 'original-source';
+  return row.method === settings?.method
+    && [peer, 'original-service'].every(other => row[other] === undefined || isUnrestricted(row[other], uidMap));
+}
+
+/**
  * Builds NAT rows for objects with automatic NAT (`nat-settings`) that no automatic rule in the
  * export covers, in Check Point's order: static first, then hide from hosts to networks.
  * Translated addresses are added to `uidMap` as objects. Unsupported settings are warned about.
@@ -1462,7 +1475,9 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
     && !(row['auto-generated'] === undefined
     && (isOriginalObject(row['translated-source'], uidMap) || isSameCell(row, 'source'))));
   const covered = new Set(listed.flatMap(row => (
-    ['original-source', 'original-destination'].map(cell => extractUidString(row[cell]))
+    ['original-source', 'original-destination']
+      .filter(cell => row['auto-generated'] === true || looksAutomatic(row, cell, uidMap))
+      .map(cell => extractUidString(row[cell]))
   )));
 
   const rank = obj => (obj['nat-settings'].method === 'static' ? 0 : ['host', 'address-range', 'network'].indexOf(obj.type) + 1);

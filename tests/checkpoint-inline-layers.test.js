@@ -42,6 +42,18 @@ describe('Check Point inline layers', () => {
     expect(warnings.some(w => /inline layer/i.test(w.message))).toBe(true);
   });
 
+  it.each([
+    ['accept, which a partial export deactivates', 'acc', 2, ['OFF rest', 'on parent cleanup']],
+    ['accept in a complete export', 'acc', 1, ['on rest']],
+    ['drop, which stays active', 'drp', 2, ['on rest']],
+  ])('drops the rest of a layer that ends in a catch-all %s', (_, action, from, expected) => {
+    const policies = parse([
+      rule({ uid: 'p', name: 'parent', source: ['netA'], action: 'inn', 'inline-layer': 'lay' }),
+      rule({ uid: 'l', name: 'later', action: 'acc' }),
+    ], [{ ...layer([rule({ uid: 'r', name: 'rest', action })]), from, to: from, total: from }]);
+    expect(policies.map(policy => `${policy.disabled ? 'OFF' : 'on'} ${policy.name}`)).toEqual([...expected, 'on later']);
+  });
+
   it('denies an unresolved action instead of allowing', () => {
     const policies = parse([rule({ uid: 'u', name: 'u', source: ['netA'], action: 'zzz-unknown' })]);
     expect(policies[0].action).toBe('deny');

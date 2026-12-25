@@ -202,6 +202,30 @@ describe('an exemption row without the auto-generated flag', () => {
   });
 });
 
+describe('a translation row without the auto-generated flag', () => {
+  const srv = {
+    uid: 'srv', type: 'host', name: 'srv', 'ipv4-address': '192.0.2.30',
+    'nat-settings': { 'auto-rule': true, method: 'hide', 'hide-behind': 'ip-address', 'ipv4-address': '203.0.113.30' },
+  };
+  const pub = { uid: 'pub', type: 'host', name: 'pub', 'ipv4-address': '203.0.113.31' };
+  const names = (overrides) => {
+    const row = { type: 'nat-rule', name: 'listed', method: 'hide', 'original-source': 'srv', 'original-destination': 'any', 'original-service': 'any', 'translated-source': 'pub', 'translated-destination': 'orig', 'translated-service': 'orig', ...overrides };
+    return parse({ 'nat-rulebase': { rulebase: [row] } }, [srv, pub]).intermediateConfig.nat_rules.map((each) => each.name);
+  };
+
+  it.each([
+    ['one destination', { 'original-destination': 'web' }],
+    ['one service', { 'original-service': 'https' }],
+    ['another method', { method: 'static' }],
+  ])('keeps the automatic NAT of its object when it is for %s', (_, overrides) => {
+    expect(names(overrides)).toContain('auto-srv');
+  });
+
+  it('is taken as the automatic one when it matches the same traffic', () => {
+    expect(names({})).toEqual(['listed']);
+  });
+});
+
 describe('NAT that cannot be expressed exactly', () => {
   const internet = { uid: 'inet', type: 'Internet', name: 'All_Internet' };
   const most = { uid: 'most', type: 'group-with-exclusion', name: 'most', include: 'net', except: 'web' };
