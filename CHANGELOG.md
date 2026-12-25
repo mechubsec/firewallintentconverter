@@ -8,21 +8,37 @@ The Check Point importer was built from public documentation and synthetic data
 and is untested against a real export.
 
 ### Security
-- Check Point rules no longer match more than the source rule. Rules with a VPN
-  community, content, time object, install-on, access role, negated service,
-  Internet, group-with-exclusion, unconverted or unresolved object, or missing
-  inline layer are deactivated with a warning.
-- The implicit cleanup (drop) of a Check Point inline layer is now emitted, and
-  allows that depend on other ordered layers or on rules missing from a partial
-  export are deactivated.
+- Check Point access rules are deactivated with a warning, instead of converted
+  wider, when they use: a VPN community, content, time object, install-on,
+  access role, negated service or negated Any, Internet, group-with-exclusion,
+  an unsupported, unresolved or unnamed object, an address object without an
+  address, an empty group or cell, a missing or self-referencing inline layer,
+  or a service that cannot be matched exactly (no or invalid port, source port
+  on a predefined application's port, protocol signature, match expression,
+  ICMPv6 type or code, unsupported service type).
+- Allows that depend on other ordered layers, or on rules missing from a partial
+  export, are deactivated.
+- The implicit drop of a Check Point inline layer is now emitted. A layer whose
+  implicit action is accept emits no rule and gets a warning.
+- A Check Point service object is no longer replaced by a predefined application
+  because of its name alone, and a bare (non-list) cell is no longer read as any.
+- Check Point NAT is left out with a warning when it is installed only on
+  specific gateways, is negated, restricts the service (outside static rows),
+  restricts the source of destination NAT, or matches objects that cannot be
+  converted. A later NAT rule may then translate that traffic.
 
 ### Fixed
-- Check Point automatic NAT defined only on objects was lost.
+- Check Point automatic NAT defined only on objects was lost, and automatic hide
+  rows naming the object itself ignored its hide address.
+- Automatic hide NAT on a network or range now exempts traffic inside it.
+- Check Point no-NAT rules became interface NAT.
+- Duplicate Check Point rule names aborted the conversion.
+- Port ranges written as `>1024` or `<1024` and ICMP type/code services aborted
+  the conversion.
+- Self-referencing or very deep inline layers, a null access layer, a network
+  without a mask and a gateway topology named `constructor` crashed the parser.
 - Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
   placeholder.
-- Self-referencing Check Point inline layers crashed the parser.
-- Check Point NAT rules installed only on specific gateways are no longer
-  converted; a warning names them.
 
 ## [1.4.1] - 2026-11-12
 
