@@ -193,11 +193,30 @@ it('a loaded merge project parses its hidden slot without hiding it again', asyn
   expect(store.state.merge.configSlots[0].sanitizationTable).toEqual(before.sanitizationTable);
 });
 
-it('a loaded slot not marked as hidden may not reuse its table', async () => {
-  await merging();
-  store.state.merge = merge.mergeReducer(store.state.merge, { type: 'UPDATE_SLOT', index: 0, slot: { interfaceMappings: {} } });
+it('a project saved after a rule edit still parses its hidden text without hiding it again', async () => {
+  paste(line('10.1.1.5'));
+  await parse();
+  const hidden = store.state.config.configText;
+  const { intermediateConfig } = store.state.config;
+  store.state.config = config.configReducer(store.state.config, { type: 'SET_FIELD', field: 'intermediateConfig', value: { ...intermediateConfig } });
+  expect(store.state.config.isSanitized).toBe(false);
   await saveAndLoad();
-  expect(store.state.merge.configSlots.map(saved => saved.hiddenText)).toEqual([null, store.state.merge.configSlots[1].configText]);
+  store.ui = [];
+  await parse();
+  convert();
+  expect(store.ui.filter(action => action.field === 'error' && action.value)).toEqual([]);
+  expect(store.state.config).toMatchObject({ configText: hidden, isSanitized: true });
+  expect(exported()).toMatchObject({ problem: null, text: line('10.1.1.5') });
+});
+
+it('a loaded slot reuses its table only when its text is the hidden text', async () => {
+  await merging();
+  const update = (index, slot) => { store.state.merge = merge.mergeReducer(store.state.merge, { type: 'UPDATE_SLOT', index, slot }); };
+  update(0, { interfaceMappings: {} });
+  update(1, { configText: line('10.7.7.7') });
+  const [first] = store.state.merge.configSlots;
+  await saveAndLoad();
+  expect(store.state.merge.configSlots.map(saved => saved.hiddenText)).toEqual([first.configText, null]);
 });
 
 describe('a project saved by an earlier version', () => {

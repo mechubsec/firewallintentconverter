@@ -31,7 +31,8 @@ All notable changes to this project will be documented in this file.
 - Output generated before the config was changed could be restored with the
   new config's addresses. The output is now dropped when a config is parsed,
   changed text is sanitized, a merge slot is parsed or removed, or merge mode
-  changes. Parsing or sanitizing unchanged hidden text keeps its originals.
+  changes. Parsing or sanitizing unchanged hidden text keeps its originals, also
+  after a rule edit, a save and a reload.
   Edited hidden text is refused, because the names and addresses behind its
   placeholders would be lost: change the original configuration instead.
 - A project saved by an earlier version is recognised: exports warn that its
