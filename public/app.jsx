@@ -284,7 +284,12 @@ export default function App() {
     uiDispatch({ type: 'SET_LOADING', isLoading: true, message: `Parsing config for ${slot.lsName}...` });
     uiDispatch({ type: 'CLEAR_ERROR' });
     try {
-      const sanitized = sanitizeConfig(slot.configText);
+      // Sanitizing sanitized text again would replace the table that holds the originals.
+      const sanitized = slot.isSanitized
+        ? { sanitizedText: slot.configText, replacements: slot.sanitizationTable }
+        : sanitizeConfig(slot.configText, merge.configSlots
+          .filter((_, index) => index !== slotIndex)
+          .map(other => other.sanitizationTable || []));
       const data = await parseConfig(sanitized.sanitizedText);
       (data.intermediateConfig.security_policies || []).forEach(r => { r._review_status = 'unreviewed'; });
       const detectedVendor = data.detectedVendor || data.intermediateConfig?.metadata?.source_vendor || 'panos';

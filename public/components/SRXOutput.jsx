@@ -17,6 +17,8 @@ import {
   getConversionOutputPresentation,
   getSetExportCommands,
 } from '../utils/conversion-output-consumer.js';
+import { restoreSanitized } from '../utils/address-map.js';
+import useExportTable from '../hooks/useExportTable.js';
 
 /** Download a text string as a file */
 function downloadText(text, filename, mimeType = 'text/plain') {
@@ -29,16 +31,31 @@ function downloadText(text, filename, mimeType = 'text/plain') {
   URL.revokeObjectURL(url);
 }
 
-export default function SRXOutput({ output, summary, isParsed, sanitizationTable, onReconvert }) {
+export default function SRXOutput({ output, summary, isParsed, onReconvert }) {
+  const sanitizationTable = useExportTable();
   const { state: uiState, dispatch: uiDispatch } = useUIContext();
   const [copied, setCopied] = useState(false);
 
   /** Get validated output text and every format-sensitive presentation property. */
   const getPresentation = useCallback(() => getConversionOutputPresentation(output), [output]);
 
+  /** Restore originals for export, and say so when some placeholders are left. */
+  const restoreForExport = useCallback((text) => {
+    const { text: restored, unresolved } = restoreSanitized(text, sanitizationTable);
+    if (unresolved.length > 0) {
+      const shown = unresolved.slice(0, 5).join(', ') + (unresolved.length > 5 ? ', …' : '');
+      uiDispatch({
+        type: 'SET_FIELD',
+        field: 'error',
+        value: `Warning: ${unresolved.length} placeholder(s) could not be restored and are still in the export: ${shown}. Replace them before using this configuration.`,
+      });
+    }
+    return restored;
+  }, [sanitizationTable, uiDispatch]);
+
   /** Copy output to clipboard — restores originals */
   const handleCopy = useCallback(async () => {
-    const text = restoreSanitized(getPresentation().text, sanitizationTable);
+    const text = restoreForExport(getPresentation().text);
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -54,12 +71,12 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  }, [getPresentation, sanitizationTable]);
+  }, [getPresentation, restoreForExport]);
 
   /** Download output as file — restores originals */
   const handleDownload = useCallback(() => {
     const presentation = getPresentation();
-    const text = restoreSanitized(presentation.text, sanitizationTable);
+    const text = restoreForExport(presentation.text);
     const now = new Date();
     const ts = now.toISOString().slice(0, 10) + '_' + now.toTimeString().slice(0, 8).replace(/:/g, '');
     const filename = `srx-config-${ts}.${presentation.extension}`;
@@ -71,7 +88,7 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-  }, [getPresentation, sanitizationTable]);
+  }, [getPresentation, restoreForExport]);
 
   // --- Not yet parsed ---
   if (!isParsed) {
@@ -184,7 +201,8 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
         <button
           className="btn btn-secondary btn-sm"
           onClick={() => {
-            const commands = getSetExportCommands(output);
+            // Restore first, so that the exporter's escaping applies to the originals.
+            const commands = restoreForExport(getSetExportCommands(output).join('\n')).split('\n');
             const text = exportToTerraform(commands);
             downloadText(text, 'srx-config.tf', 'text/plain');
           }}
@@ -196,7 +214,8 @@ export default function SRXOutput({ output, summary, isParsed, sanitizationTable
         <button
           className="btn btn-secondary btn-sm"
           onClick={() => {
-            const commands = getSetExportCommands(output);
+            // Restore first, so that the exporter's escaping applies to the originals.
+            const commands = restoreForExport(getSetExportCommands(output).join('\n')).split('\n');
             const text = exportToAnsible(commands);
             downloadText(text, 'srx-playbook.yml', 'text/yaml');
           }}

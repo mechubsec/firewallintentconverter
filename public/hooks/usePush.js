@@ -6,11 +6,11 @@
  * and rollback operations.
  *
  * Reads canonical srxOutput from ConversionContext.
- * Reads sanitizationTable from ConfigContext for IP restoration.
+ * Restores sanitized originals before anything is sent, and refuses when it cannot.
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useConversionContext } from '../contexts/ConversionContext.jsx';
-import { useConfigContext } from '../contexts/ConfigContext.jsx';
+import useExportTable from './useExportTable.js';
 import {
   bridgeErrorMessage,
   bridgeFetch,
@@ -42,10 +42,9 @@ function timestamp() {
 // ---------------------------------------------------------------------------
 export default function usePush() {
   const { state: convState } = useConversionContext();
-  const { state: configState } = useConfigContext();
 
   const { srxOutput } = convState;
-  const { sanitizationTable } = configState;
+  const sanitizationTable = useExportTable();
 
   // Connection state
   const [bridgeUrl, setBridgeUrl] = useState(() => loadBridgeSettings().url);
@@ -91,7 +90,7 @@ export default function usePush() {
   // -----------------------------------------------------------------------
   const getConfigText = useCallback(() => {
     const text = getConversionOutputPresentation(srxOutput).text;
-    return restoreSanitized(text, sanitizationTable);
+    return restoreSanitized(text, sanitizationTable).text;
   }, [srxOutput, sanitizationTable]);
 
   const hasSrxOutput = hasConversionOutput(srxOutput);
@@ -223,10 +222,17 @@ export default function usePush() {
     setIsWorking(true);
     appendLog('info', 'Loading configuration into the candidate configuration...');
     try {
-      const payload = buildDeviceLoadPayload(
-        srxOutput,
-        text => restoreSanitized(text, sanitizationTable),
-      );
+      let unresolved = [];
+      const payload = buildDeviceLoadPayload(srxOutput, (text) => {
+        const restored = restoreSanitized(text, sanitizationTable);
+        unresolved = restored.unresolved;
+        return restored.text;
+      });
+      if (unresolved.length > 0) {
+        appendLog('error', `Push refused: ${unresolved.length} placeholder(s) could not be restored: ${unresolved.slice(0, 5).join(', ')}. Re-parse the original configuration and convert it again.`);
+        setIsWorking(false);
+        return false;
+      }
       if (!payload.config) {
         appendLog('error', 'No SRX output to push.');
         setIsWorking(false);
