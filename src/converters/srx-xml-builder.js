@@ -2851,6 +2851,11 @@ function buildDhcpXml(dhcpConfig, lines, identifierNames) {
 // QoS / CoS XML Builder
 // ---------------------------------------------------------------------------
 
+function qosAmountXml(value) {
+  const percent = /^percent (\d+)$/.exec(value);
+  return percent ? `<percent>${percent[1]}</percent>` : xmlText(value);
+}
+
 function buildQosXml(qosConfig, lines, identifierNames) {
   if (!qosConfig || qosConfig.length === 0) return;
 
@@ -2862,8 +2867,8 @@ function buildQosXml(qosConfig, lines, identifierNames) {
     if (qos.type === 'scheduler') {
       lines.push('    <schedulers>');
       lines.push(`      <name>${xmlText(identifierNames.definition(`${qosPath}.name`))}</name>`);
-      if (qos.transmit_rate) lines.push(`      <transmit-rate>${xmlText(qos.transmit_rate)}</transmit-rate>`);
-      if (qos.buffer_size) lines.push(`      <buffer-size>${xmlText(qos.buffer_size)}</buffer-size>`);
+      if (qos.transmit_rate) lines.push(`      <transmit-rate>${qosAmountXml(qos.transmit_rate)}</transmit-rate>`);
+      if (qos.buffer_size) lines.push(`      <buffer-size>${qosAmountXml(qos.buffer_size)}</buffer-size>`);
       if (qos.priority) lines.push(`      <priority>${xmlText(qos.priority)}</priority>`);
       lines.push('    </schedulers>');
     } else if (qos.type === 'interface-cos') {

@@ -2987,8 +2987,8 @@ function parseSrxQosConfig(tree, warnings) {
       qosProfiles.push({
         name,
         type: 'scheduler',
-        transmit_rate: extractStringValue(config['transmit-rate']),
-        buffer_size: extractStringValue(config['buffer-size']),
+        transmit_rate: extractQosAmount(config['transmit-rate']),
+        buffer_size: extractQosAmount(config['buffer-size']),
         priority: extractStringValue(config.priority),
         drop_profile: extractStringValue(config['drop-profile-map']?.['loss-priority']?.['any']?.protocol?.any),
       });
@@ -3016,6 +3016,12 @@ function parseSrxQosConfig(tree, warnings) {
   return qosProfiles;
 }
 
+
+/** `percent 30` is two words in Junos; extractStringValue would keep only the first. */
+function extractQosAmount(node) {
+  if (node?.percent) return `percent ${extractStringValue(node.percent)}`;
+  return extractStringValue(node);
+}
 
 // ---------------------------------------------------------------------------
 // Bridge Domain Parser (L2 Support)

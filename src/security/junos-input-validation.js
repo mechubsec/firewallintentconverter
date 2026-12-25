@@ -470,7 +470,7 @@ function validateDhcp(entries, basePath) {
 
 function validateRate(value, fieldPath) {
   const text = assertSafeScalar(value, fieldPath);
-  if (!/^(?:\d+(?:\.\d+)?(?:[kKmMgGtT](?:bps)?|bps|%)?|\d+(?:\.\d+)? percent|remainder)$/.test(text)) {
+  if (!/^(?:\d+(?:\.\d+)?(?:[kKmMgGtT](?:bps)?|bps|%)?|\d+(?:\.\d+)? percent|percent \d+|remainder)$/.test(text)) {
     throw new JunosSerializationError(fieldPath, 'rate', 'expected a numeric rate, percentage, or remainder');
   }
 }
