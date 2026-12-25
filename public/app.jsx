@@ -256,7 +256,9 @@ export default function App() {
       mergeDispatch({ type: 'SET_FIELD', field: 'crossLsLinks', value: [] });
     }
     mergeDispatch({ type: 'SET_FIELD', field: 'mergeMode', value: enableMerge });
-  }, [merge.mergeMode, mergeDispatch]);
+    // Output is restored with the current tables: drop it whenever the set of tables changes
+    if (enableMerge !== merge.mergeMode) convDispatch({ type: 'CLEAR_OUTPUT' });
+  }, [merge.mergeMode, mergeDispatch, convDispatch]);
 
   const handleAddSlot = useCallback(() => {
     const newSlot = {
@@ -272,7 +274,8 @@ export default function App() {
 
   const handleRemoveSlot = useCallback((index) => {
     mergeDispatch({ type: 'REMOVE_SLOT', index });
-  }, [mergeDispatch]);
+    convDispatch({ type: 'CLEAR_OUTPUT' });
+  }, [mergeDispatch, convDispatch]);
 
   const handleUpdateSlotLsName = useCallback((index, name) => {
     mergeDispatch({ type: 'UPDATE_SLOT', index, slot: { lsName: name } });
@@ -289,10 +292,11 @@ export default function App() {
         ? { sanitizedText: slot.configText, replacements: slot.sanitizationTable }
         : sanitizeConfig(slot.configText, merge.configSlots
           .filter((_, index) => index !== slotIndex)
-          .map(other => other.sanitizationTable || []));
+          .map(other => other.sanitizationTable || []), slot.sanitizationTable);
       const data = await parseConfig(sanitized.sanitizedText);
       (data.intermediateConfig.security_policies || []).forEach(r => { r._review_status = 'unreviewed'; });
       const detectedVendor = data.detectedVendor || data.intermediateConfig?.metadata?.source_vendor || 'panos';
+      convDispatch({ type: 'CLEAR_OUTPUT' });
       mergeDispatch({ type: 'UPDATE_SLOT', index: slotIndex, preserveSanitization: true, slot: {
         configText: sanitized.sanitizedText,
         intermediateConfig: data.intermediateConfig,
@@ -312,7 +316,7 @@ export default function App() {
     } finally {
       uiDispatch({ type: 'SET_LOADING', isLoading: false });
     }
-  }, [merge.configSlots, mergeDispatch, uiDispatch]);
+  }, [merge.configSlots, mergeDispatch, uiDispatch, convDispatch]);
 
   const handleAutoSplitAccept = useCallback(() => {
     const prompt = ui.showAutoSplitPrompt;
@@ -327,10 +331,11 @@ export default function App() {
         parseStats: s.intermediateConfig.metadata, isSanitized: cfg.isSanitized,
         sanitizationTable: cfg.sanitizationTable, srxTranslatedPolicies: null, warningStatuses: {},
       }));
+      convDispatch({ type: 'CLEAR_OUTPUT' });
       mergeDispatch({ type: 'LOAD_PROJECT', state: { mergeMode: true, configSlots: slots, activeSlotIndex: 0, crossLsLinks: detectCrossLsLinks(splits) } });
       uiDispatch({ type: 'HIDE_MODAL', name: 'autoSplitPrompt' });
     });
-  }, [ui.showAutoSplitPrompt, cfg.configText, cfg.parseWarnings, cfg.isSanitized, cfg.sanitizationTable, mergeDispatch, uiDispatch]);
+  }, [ui.showAutoSplitPrompt, cfg.configText, cfg.parseWarnings, cfg.isSanitized, cfg.sanitizationTable, mergeDispatch, uiDispatch, convDispatch]);
 
   // ------------------------------------------------------------------
   // LLM warning modal handlers

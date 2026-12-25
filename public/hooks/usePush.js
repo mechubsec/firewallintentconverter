@@ -10,7 +10,7 @@
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useConversionContext } from '../contexts/ConversionContext.jsx';
-import useExportTable from './useExportTable.js';
+import useExportRestore from './useExportTable.js';
 import {
   bridgeErrorMessage,
   bridgeFetch,
@@ -26,7 +26,6 @@ import {
   getConversionOutputPresentation,
 } from '../utils/conversion-output-consumer.js';
 import { hasConversionOutput } from '../../src/conversion/conversion-output.js';
-import { restoreSanitized } from '../utils/address-map.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -44,7 +43,7 @@ export default function usePush() {
   const { state: convState } = useConversionContext();
 
   const { srxOutput } = convState;
-  const sanitizationTable = useExportTable();
+  const restore = useExportRestore();
 
   // Connection state
   const [bridgeUrl, setBridgeUrl] = useState(() => loadBridgeSettings().url);
@@ -90,8 +89,8 @@ export default function usePush() {
   // -----------------------------------------------------------------------
   const getConfigText = useCallback(() => {
     const text = getConversionOutputPresentation(srxOutput).text;
-    return restoreSanitized(text, sanitizationTable).text;
-  }, [srxOutput, sanitizationTable]);
+    return restore(text).text;
+  }, [srxOutput, restore]);
 
   const hasSrxOutput = hasConversionOutput(srxOutput);
   const outputPresentation = hasSrxOutput
@@ -222,14 +221,14 @@ export default function usePush() {
     setIsWorking(true);
     appendLog('info', 'Loading configuration into the candidate configuration...');
     try {
-      let unresolved = [];
+      let problem = null;
       const payload = buildDeviceLoadPayload(srxOutput, (text) => {
-        const restored = restoreSanitized(text, sanitizationTable);
-        unresolved = restored.unresolved;
+        const restored = restore(text);
+        problem = restored.problem;
         return restored.text;
       });
-      if (unresolved.length > 0) {
-        appendLog('error', `Push refused: ${unresolved.length} placeholder(s) could not be restored: ${unresolved.slice(0, 5).join(', ')}. Re-parse the original configuration and convert it again.`);
+      if (problem) {
+        appendLog('error', `Push refused: ${problem}`);
         setIsWorking(false);
         return false;
       }
@@ -280,7 +279,7 @@ export default function usePush() {
       setIsWorking(false);
       return false;
     }
-  }, [selectedDevice, srxOutput, sanitizationTable, baseUrl, appendLog, unlockConfig]);
+  }, [selectedDevice, srxOutput, restore, baseUrl, appendLog, unlockConfig]);
 
   const fetchDiff = useCallback(async (deviceName) => {
     const name = deviceName || selectedDevice;

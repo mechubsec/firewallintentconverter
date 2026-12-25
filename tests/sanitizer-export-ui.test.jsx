@@ -13,8 +13,12 @@ vi.mock('../public/contexts/ConversionContext.jsx', () => ({ useConversionContex
 
 const { default: SRXOutput } = await import('../public/components/SRXOutput.jsx');
 const { default: usePush } = await import('../public/hooks/usePush.js');
+const { RollbackTab } = await import('../public/components/ConversionReport.jsx');
 
-const TABLE = [{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }];
+const block = (placeholder, original) => ({ type: 'ip_block', placeholder: `${placeholder}/32`, original: `${original}/32`, restore: true });
+const address = (placeholder, original) => ({ type: 'private_ip', placeholder, original, restore: true });
+const TABLE = [address('241.0.9.1', '192.168.7.7'), block('241.0.9.1', '192.168.7.7')];
+const LEGACY = [address('10.0.0.1', '192.168.7.7')];
 const output = address => ({
   format: 'set',
   commands: [`set security address-book global address a ${address}/32`],
@@ -47,18 +51,21 @@ async function press(label, address, { table = TABLE, merge = { mergeMode: false
   vi.stubGlobal('Blob', class { constructor(parts) { exported = parts.join(''); } });
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
   vi.stubGlobal('document', { createElement: () => ({ click: () => {} }) });
-  const tree = render(() => SRXOutput({ output: output(address), isParsed: true }));
-  await button(tree, label)();
+  const Component = label.startsWith('Rollback')
+    ? () => RollbackTab({ srxOutput: output(address) })
+    : () => SRXOutput({ output: output(address), isParsed: true });
+  const tree = render(Component);
+  await button(tree, label.replace('Rollback ', ''))();
   return { exported, errors: dispatch.mock.calls.map(([action]) => action).filter(action => action.field === 'error') };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe.each(['Copy to Clipboard', 'Download', 'Terraform', 'Ansible'])('%s', (label) => {
+describe.each(['Copy to Clipboard', 'Download', 'Terraform', 'Ansible', 'Rollback Copy', 'Rollback Download'])('%s', (label) => {
   it('exports the original address without a warning', async () => {
-    const { exported, errors } = await press(label, '10.0.0.1');
+    const { exported, errors } = await press(label, '241.0.9.1');
     expect(exported).toContain('192.168.7.7');
-    expect(exported).not.toContain('10.0.0.1/32');
+    expect(exported).not.toContain('241.0.9.1/32');
     expect(errors).toEqual([]);
   });
 
@@ -68,8 +75,16 @@ describe.each(['Copy to Clipboard', 'Download', 'Terraform', 'Ansible'])('%s', (
     expect(errors[0].value).toContain('241.9.9.9');
   });
 
+  it('warns about a table saved by an earlier version, in either mode', async () => {
+    const merge = { mergeMode: true, configSlots: [{ sanitizationTable: TABLE }, { sanitizationTable: LEGACY }] };
+    for (const options of [{ table: LEGACY }, { merge }]) {
+      const { errors } = await press(label, '10.0.0.1', options);
+      expect(errors[0].value).toContain('earlier version');
+    }
+  });
+
   it('uses every slot table in merge mode', async () => {
-    const slot = (placeholder, original) => ({ sanitizationTable: [{ type: 'private_ip', placeholder, original, restore: true }] });
+    const slot = (placeholder, original) => ({ sanitizationTable: [address(placeholder, original), block(placeholder, original)] });
     const merge = { mergeMode: true, configSlots: [slot('241.0.0.1', '10.1.1.1'), slot('241.0.1.1', '10.2.2.2')] };
     const { exported } = await press(label, '241.0.1.1', { table: TABLE, merge });
     expect(exported).toContain('10.2.2.2');
@@ -77,8 +92,9 @@ describe.each(['Copy to Clipboard', 'Download', 'Terraform', 'Ansible'])('%s', (
 });
 
 describe('push to device', () => {
-  const load = async (address) => {
-    mocks.config = { state: { sanitizationTable: TABLE } };
+  const load = async (address, table = TABLE) => {
+    mocks.ui = { state: {}, dispatch: vi.fn() };
+    mocks.config = { state: { sanitizationTable: table } };
     mocks.merge = { state: { mergeMode: false, configSlots: [] } };
     mocks.conv = { state: { srxOutput: output(address) } };
     const fetch = vi.fn(async () => { throw new Error('offline'); });
@@ -91,8 +107,12 @@ describe('push to device', () => {
     expect(await load('241.9.9.9')).not.toHaveBeenCalled();
   });
 
+  it('refuses a table saved by an earlier version', async () => {
+    expect(await load('10.0.0.1', LEGACY)).not.toHaveBeenCalled();
+  });
+
   it('sends restored output', async () => {
-    const fetch = await load('10.0.0.1');
+    const fetch = await load('241.0.9.1');
     expect(String(fetch.mock.calls[0]?.[1]?.body)).toContain('192.168.7.7');
   });
 });

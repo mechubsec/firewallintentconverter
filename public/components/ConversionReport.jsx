@@ -17,6 +17,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import ExportPdfButton from './ExportPdfButton.jsx';
 import { getSetCommands } from '../../src/conversion/conversion-output.js';
+import { useRestoreForExport } from '../hooks/useExportTable.js';
 
 /* ── Tab definitions ──────────────────────────────────────────────── */
 const TABS = [
@@ -997,7 +998,8 @@ function PerCommandTab({ intermediateConfig, srxTranslatedPolicies }) {
 }
 
 /* ── 8. Rollback Plan Generation ──────────────────────────────────── */
-function RollbackTab({ srxOutput }) {
+/** Exported for its export test. */
+export function RollbackTab({ srxOutput }) {
   const rollbackCommands = useMemo(() => {
     const commands = srxOutput?.format === 'set' ? getSetCommands(srxOutput) : [];
     return commands
@@ -1006,18 +1008,20 @@ function RollbackTab({ srxOutput }) {
   }, [srxOutput]);
 
   const [copied, setCopied] = useState(false);
+  const restoreForExport = useRestoreForExport();
 
   const rollbackText = rollbackCommands.join('\n');
 
   const handleCopy = useCallback(async () => {
     if (!rollbackText) return;
+    const text = restoreForExport(rollbackText);
     try {
-      await navigator.clipboard.writeText(rollbackText);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       const textarea = document.createElement('textarea');
-      textarea.value = rollbackText;
+      textarea.value = text;
       document.body.appendChild(textarea);
       textarea.select();
       document.execCommand('copy');
@@ -1025,21 +1029,21 @@ function RollbackTab({ srxOutput }) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  }, [rollbackText]);
+  }, [rollbackText, restoreForExport]);
 
   const handleDownload = useCallback(() => {
     if (!rollbackText) return;
     const now = new Date();
     const ts = now.toISOString().slice(0, 10) + '_' + now.toTimeString().slice(0, 8).replace(/:/g, '');
     const filename = `srx-rollback-${ts}.txt`;
-    const blob = new Blob([rollbackText], { type: 'text/plain' });
+    const blob = new Blob([restoreForExport(rollbackText)], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
-  }, [rollbackText]);
+  }, [rollbackText, restoreForExport]);
 
   if (rollbackCommands.length === 0) return <EmptyState tabId="rollback" />;
 

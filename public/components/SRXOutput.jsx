@@ -17,8 +17,7 @@ import {
   getConversionOutputPresentation,
   getSetExportCommands,
 } from '../utils/conversion-output-consumer.js';
-import { restoreSanitized } from '../utils/address-map.js';
-import useExportTable from '../hooks/useExportTable.js';
+import { useRestoreForExport } from '../hooks/useExportTable.js';
 
 /** Download a text string as a file */
 function downloadText(text, filename, mimeType = 'text/plain') {
@@ -32,26 +31,12 @@ function downloadText(text, filename, mimeType = 'text/plain') {
 }
 
 export default function SRXOutput({ output, summary, isParsed, onReconvert }) {
-  const sanitizationTable = useExportTable();
+  const restoreForExport = useRestoreForExport();
   const { state: uiState, dispatch: uiDispatch } = useUIContext();
   const [copied, setCopied] = useState(false);
 
   /** Get validated output text and every format-sensitive presentation property. */
   const getPresentation = useCallback(() => getConversionOutputPresentation(output), [output]);
-
-  /** Restore originals for export, and say so when some placeholders are left. */
-  const restoreForExport = useCallback((text) => {
-    const { text: restored, unresolved } = restoreSanitized(text, sanitizationTable);
-    if (unresolved.length > 0) {
-      const shown = unresolved.slice(0, 5).join(', ') + (unresolved.length > 5 ? ', …' : '');
-      uiDispatch({
-        type: 'SET_FIELD',
-        field: 'error',
-        value: `Warning: ${unresolved.length} placeholder(s) could not be restored and are still in the export: ${shown}. Replace them before using this configuration.`,
-      });
-    }
-    return restored;
-  }, [sanitizationTable, uiDispatch]);
 
   /** Copy output to clipboard — restores originals */
   const handleCopy = useCallback(async () => {

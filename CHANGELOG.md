@@ -28,13 +28,25 @@ All notable changes to this project will be documented in this file.
   `fec0::/10`). Each address moves with at least its /24 (IPv6 /64) and each
   declared network or range as one block, so containment and host bits survive
   conversion. A supernet's contents are repositioned inside it.
+- Output generated before the config was changed could be restored with the
+  new config's addresses. The output is now dropped when a config is parsed or
+  hidden again, a merge slot is parsed or removed, or merge mode changes.
+  Parsing hidden text again keeps the original addresses.
+- A project saved by an earlier version is recognised: exports warn that its
+  addresses can be wrong and Push to device refuses. Parse the original
+  configuration again.
+- The Rollback Plan tab's Copy and Download restore addresses too.
 - **New warning.** When a placeholder cannot be restored exactly (a mask the
   sanitizer did not see, a project loaded without its restore table, a
   240.0.0.0/4 address in the source), Copy, Download, Terraform and Ansible
   still work but say which values are left, and Push to device refuses.
 - A summary shorter than /8 (IPv6 /16) written as its network address, such as
-  `0.0.0.0/1`, and a range as wide as one, stay in the sanitized text. A config
-  that cannot be sanitized safely is now refused with a message.
+  `0.0.0.0/1`, stays in the sanitized text, and so does an empty /8 when there
+  are more /8 networks than placeholder space. A config that cannot be
+  sanitized safely is now refused with a message naming the block.
+- The ends of a range that crosses a /8 are hidden as two hosts, with unused
+  space between them: a prefix a converter derives across it is reported as
+  unrestored.
 - IPv6 addresses such as `2001:470::1:2` were not sanitized at all, and only
   the IPv4 tail of `2620:1:2::10.1.1.1` was.
 - The sanitizer no longer renames PAN-OS interface addresses as objects,
@@ -44,7 +56,9 @@ All notable changes to this project will be documented in this file.
 ### Known limitation
 - Object and zone names are still not replaced at every place they are
   referenced, so the page can deactivate rules or omit NAT that a direct
-  conversion keeps. Check for `deactivate` lines and "undefined reference"
+  conversion keeps. Hidden names can also drop Huawei address objects and
+  address-set entries, ASA `neighbor ... remote-as` lines and FortiGate VIP
+  pool addresses. Check for `deactivate` lines and "undefined reference"
   warnings.
 
 ## [1.4.1] - 2026-11-12
