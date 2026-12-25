@@ -835,6 +835,12 @@ export const mapPanosProfileToSrx = mapProfileToSrx;
 export function detectVendor(configText) {
   const trimmed = configText.trim();
 
+  // OPNsense / pfSense: decided by the XML root element. First, because rule
+  // descriptions can contain any other vendor's keywords. pfSense routes to the
+  // OPNsense parser, which refuses it with a message.
+  const xmlRoot = trimmed.match(/^(?:<\?xml[^>]*>\s*|<!--(?:(?!-->)[\s\S])*-->\s*)*<(opnsense|pfsense)[\s/>]/);
+  if (xmlRoot) return { vendor: xmlRoot[1], format: 'xml', confidence: 1 };
+
   // PAN-OS: XML with <config> root element and typical PAN-OS markers
   if (trimmed.startsWith('<?xml') || trimmed.startsWith('<config')) {
     if (trimmed.includes('<vsys>') || trimmed.includes('<devices>') || trimmed.includes('<panorama>')) {

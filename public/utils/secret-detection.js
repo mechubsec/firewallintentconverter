@@ -116,6 +116,19 @@ const SECRET_SYNTAXES = Object.freeze([
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
   syntax('xml-snmp-community', 'community', 'COMMUNITY', /(<community>)([^<]+)(<\/community>)/gi, 2,
     (groups, placeholder) => groups[1] + placeholder + groups[3]),
+  // OPNsense config.xml credential elements. A value must start with a non-space so containers are skipped.
+  syntax('opnsense-xml-hash', 'hash', 'HASH', /(<(password|otp_seed)>)([^<\s][^<]*)(<\/\2>)/gi, 3,
+    (groups, placeholder) => groups[1] + placeholder + groups[4]),
+  syntax('opnsense-xml-key', 'key', 'KEY', /(<(radius_secret|ldap_bindpw|subscription|privkey|privateKey|psk|shared_key|tls|proxy_passwd|omapikey|ddnsdomainkey|ddns_domain_key_secret|passphrase|auth_server_shared_secret2?|auth-gen-token-secret|rocommunity|authpass|privpass)>)([^<\s][^<]*)(<\/\2>)/gi, 3,
+    (groups, placeholder) => groups[1] + placeholder + groups[4]),
+  // Case-sensitive <Key> (IPsec pre-shared key) and the <key> of an API key pair; other vendors' <key> is handled above.
+  syntax('opnsense-xml-psk', 'key', 'KEY', /(<Key>)([^<\s][^<]*)(<\/Key>)/g, 2,
+    (groups, placeholder) => groups[1] + placeholder + groups[3]),
+  syntax('opnsense-xml-api-key', 'key', 'KEY', /(<key>)([^<\s][^<]*)(<\/key>\s*<secret>)/g, 2,
+    (groups, placeholder) => groups[1] + placeholder + groups[3]),
+  syntax('opnsense-xml-private-key', 'certificate', 'CERT', /(<(prv)>)([^<\s][^<]*)(<\/\2>)/gi, 3,
+    (groups, placeholder) => groups[1] + placeholder + groups[4]),
+
   syntax('attribute-hash', 'hash', 'HASH', /(^|\n)(\s*(?:password|secret|pre-shared-key|auth-key)\s+")((?:\$)[^"]+)(")/gi, 3,
     (groups, placeholder) => groups[1] + groups[2] + placeholder + groups[4]),
 

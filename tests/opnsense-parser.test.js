@@ -1,0 +1,329 @@
+import { describe, it, expect } from 'vitest';
+import { parseOpnsenseConfig } from '../src/parsers/opnsense-parser.js';
+import { detectVendor } from '../src/parsers/parser-utils.js';
+import { convertToSrxSetCommands } from '../src/converters/srx-converter.js';
+import { buildSrxXml } from '../src/converters/srx-xml-builder.js';
+import { mapInterfaceName } from '../src/converters/srx-interface-names.js';
+import { redactConfigSecrets } from '../public/utils/secret-detection.js';
+import { SAMPLE_CONFIGS } from '../public/components/sample-configs.jsx';
+
+const INTERFACES = `<interfaces>
+  <wan><enable>1</enable><if>vtnet0</if><descr>WAN</descr><ipaddr>203.0.113.2</ipaddr><subnet>24</subnet><gateway>WAN_GW</gateway></wan>
+  <lan><enable>1</enable><if>vtnet1</if><ipaddr>192.168.10.1</ipaddr><subnet>24</subnet></lan>
+  <opt1><enable>1</enable><if>vtnet2</if><ipaddr>192.168.20.1</ipaddr><subnet>24</subnet></opt1>
+  <opt2><if>vtnet3</if><ipaddr>192.168.30.1</ipaddr><subnet>24</subnet></opt2>
+</interfaces>`;
+
+const xml = ({ aliases = '', mvc = '', legacy = '', nat = '', mvcNat = '', extra = '', interfaces = INTERFACES } = {}) => `<?xml version="1.0"?>
+<opnsense>${interfaces}<filter>${legacy}</filter><nat>${nat}</nat>
+<OPNsense><Firewall><Alias><aliases>${aliases}</aliases></Alias>
+<Filter><rules>${mvc}</rules>${mvcNat}</Filter></Firewall></OPNsense>${extra}</opnsense>`;
+
+const rule = (description, fields = {}) => `<rule>${Object.entries({
+  enabled: 1, sequence: 1, action: 'pass', quick: 1, interface: 'lan', direction: 'in', ipprotocol: 'inet',
+  protocol: 'any', source_net: 'any', destination_net: 'any', description, ...fields,
+}).map(([key, value]) => `<${key}>${value}</${key}>`).join('')}</rule>`;
+
+const alias = (name, type, content, enabled = 1) => `<alias><enabled>${enabled}</enabled><name>${name}</name><type>${type}</type><content>${content}</content></alias>`;
+
+const parse = (parts) => parseOpnsenseConfig(xml(parts));
+const policies = (result) => result.intermediateConfig.security_policies;
+const policy = (result, name) => policies(result).find((item) => item.name === name);
+const messages = (result) => result.warnings.map((warning) => warning.message).join('\n');
+const setOutput = (result) => convertToSrxSetCommands(structuredClone(result.intermediateConfig), {}, null, {}).commands;
+const xmlOutput = (result) => buildSrxXml(structuredClone(result.intermediateConfig), {}).xml;
+
+describe('detection', () => {
+  it('detects an OPNsense backup and refuses pfSense', () => {
+    expect(detectVendor(xml()).vendor).toBe('opnsense');
+    const pfsense = '<?xml version="1.0"?>\n<pfsense><filter/></pfsense>';
+    expect(detectVendor(pfsense).vendor).toBe('pfsense');
+    expect(() => parseOpnsenseConfig(pfsense)).toThrow(/pfSense.*not supported/);
+    expect(() => parseOpnsenseConfig('<opnsense><filter>')).toThrow(/XML/);
+  });
+});
+
+describe('rule order', () => {
+  it('emits quick rules in order, then non-quick rules reversed, then the default deny', () => {
+    const result = parse({
+      mvc: rule('nq-first', { sequence: 1, quick: 0 }) + rule('quick-b', { sequence: 3 })
+        + rule('nq-last', { sequence: 4, quick: 0 }) + rule('quick-a', { sequence: 2 })
+        + rule('floating', { sequence: 9, interface: 'lan,opt1' }),
+      legacy: '<rule><type>pass</type><interface>lan</interface><source><any/></source><destination><any/></destination><descr>legacy</descr></rule>',
+    });
+    expect(policies(result).map((item) => item.name))
+      .toEqual(['floating', 'quick-a', 'quick-b', 'legacy', 'nq-last', 'nq-first', 'default-deny']);
+  });
+});
+
+describe('aliases', () => {
+  const aliases = alias('web', 'host', '192.0.2.10\n192.0.2.11')
+    + alias('nets', 'network', '198.51.100.0/24')
+    + alias('all_web', 'host', 'web\nnets')
+    + alias('ports', 'port', '80\n8000:8010')
+    + alias('off', 'host', '192.0.2.99', 0)
+    + alias('loopA', 'host', 'loopB\n192.0.2.1') + alias('loopB', 'host', 'loopA');
+
+  it('resolves host, network, port and nested aliases', () => {
+    const result = parse({ aliases, mvc: rule('r', { protocol: 'TCP', source_net: 'all_web', destination_port: 'ports' }) });
+    const config = result.intermediateConfig;
+    expect(config.address_groups.find((group) => group.name === 'all_web').members).toEqual(['web', 'nets']);
+    expect(config.service_groups).toEqual([{ name: 'ports-tcp', members: ['tcp-80', 'tcp-8000-8010'] }]);
+    expect(policy(result, 'r')).toMatchObject({ src_addresses: ['all_web'], services: ['ports-tcp'], disabled: false });
+  });
+
+  it('never turns a missing or disabled alias into any', () => {
+    const result = parse({
+      aliases,
+      mvc: rule('missing', { action: 'block', destination_net: 'nope' })
+        + rule('disabled-only', { sequence: 2, destination_net: 'off' })
+        + rule('mixed', { sequence: 3, destination_net: 'nope,192.0.2.5' })
+        + rule('negated', { sequence: 4, destination_net: 'off', destination_not: 1 }),
+    });
+    expect(policy(result, 'missing')).toMatchObject({ disabled: true, dst_addresses: ['nope'] });
+    expect(policy(result, 'disabled-only')).toMatchObject({ disabled: true, dst_addresses: ['off'] });
+    expect(policy(result, 'mixed')).toMatchObject({ disabled: false, dst_addresses: ['192.0.2.5'] });
+    expect(policy(result, 'negated').disabled).toBe(true);
+    expect(messages(result)).toMatch(/"missing".*later allow could now pass/);
+  });
+
+  it('survives alias cycles and prototype-named aliases', () => {
+    const result = parse({
+      aliases: aliases + alias('__proto__', 'host', '192.0.2.7') + alias('constructor', 'host', '192.0.2.8'),
+      mvc: rule('cycle', { source_net: 'loopA' }) + rule('proto', { sequence: 2, source_net: '__proto__,constructor' })
+        + rule('unknown-proto', { sequence: 3, source_net: 'toString' }),
+    });
+    expect(policy(result, 'proto').src_addresses).toEqual(['__proto__', 'constructor']);
+    expect(policy(result, 'unknown-proto').disabled).toBe(true);
+    expect(policy(result, 'cycle')).toBeDefined();
+    expect({}.name).toBeUndefined();
+  });
+});
+
+describe('conditions', () => {
+  it('drops a disabled interface and deactivates a rule that only used it', () => {
+    const result = parse({ mvc: rule('two', { interface: 'lan,opt2' }) + rule('only', { interface: 'opt2', sequence: 2 }) });
+    expect(policy(result, 'two')).toMatchObject({ src_zones: ['lan'], disabled: false });
+    expect(policy(result, 'only').disabled).toBe(true);
+  });
+
+  it('uses family-specific any and inverts source and destination', () => {
+    const result = parse({
+      mvc: rule('v4') + rule('v6', { sequence: 2, ipprotocol: 'inet6' })
+        + rule('not', { sequence: 3, source_net: '192.0.2.0/24', source_not: 1 })
+        + rule('not-dst', { sequence: 4, destination_net: '192.0.2.0/24', destination_not: 1 }),
+    });
+    expect(policy(result, 'v4')).toMatchObject({ src_addresses: ['any-ipv4'], dst_addresses: ['any-ipv4'] });
+    expect(policy(result, 'v6')).toMatchObject({ src_addresses: ['any-ipv6'], dst_addresses: ['any-ipv6'] });
+    expect(policy(result, 'not')).toMatchObject({ negate_source: true, src_addresses: ['192.0.2.0/24'], disabled: false });
+    expect(policy(result, 'not-dst')).toMatchObject({ negate_destination: true, disabled: false });
+    const commands = setOutput(result);
+    expect(commands.join('\n')).not.toMatch(/CAVEAT/);
+    expect(commands).toContain('set security policies global policy not match source-address-excluded');
+    expect(xmlOutput(result)).toContain('<source-address>any-ipv6</source-address>');
+  });
+
+  it('deactivates inexpressible conditions', () => {
+    const result = parse({
+      mvc: rule('flags', { tcpflags1: 'syn' }) + rule('sport', { sequence: 2, protocol: 'TCP', source_port: '1024' })
+        + rule('sched', { sequence: 3, sched: 'work' }),
+    });
+    for (const name of ['flags', 'sport', 'sched']) expect(policy(result, name).disabled).toBe(true);
+  });
+});
+
+describe('outbound rules', () => {
+  it('puts an outbound block above inbound rules and never emits an outbound pass', () => {
+    const result = parse({
+      mvc: rule('in-allow') + rule('egress-block', { sequence: 2, action: 'block', interface: 'opt1', direction: 'out', protocol: 'TCP', destination_port: 445 })
+        + rule('egress-pass', { sequence: 3, interface: 'lan', direction: 'out' }),
+    });
+    expect(policies(result).map((item) => item.name)).toEqual(['egress-block', 'in-allow', 'default-deny']);
+    expect(policy(result, 'egress-block')).toMatchObject({ src_zones: ['any'], dst_zones: ['opt1'], disabled: false });
+    expect(messages(result)).toMatch(/Outbound pass rule "egress-pass"/);
+  });
+
+  it('deactivates an outbound block that an outbound pass or outbound NAT changes', () => {
+    const result = parse({
+      mvc: rule('pass-first', { interface: 'opt1', direction: 'out' })
+        + rule('excepted', { sequence: 2, action: 'block', interface: 'opt1', direction: 'out' })
+        + rule('natted', { sequence: 3, action: 'block', interface: 'wan', direction: 'out', source_net: 'lan' }),
+    });
+    expect(policy(result, 'excepted').disabled).toBe(true);
+    expect(policy(result, 'natted').disabled).toBe(true);
+  });
+});
+
+describe('NAT', () => {
+  const forward = (extra = '', pass = 'rule') => `<rule><interface>wan</interface><ipprotocol>inet</ipprotocol><protocol>tcp</protocol>
+    <source><any>1</any></source><destination><network>wanip</network><port>8443</port></destination>
+    <target>192.168.10.20</target><local-port>443</local-port><pass>${pass}</pass><descr>web</descr>${extra}</rule>`;
+
+  it('translates a changed port and allows the translated address', () => {
+    const result = parse({ nat: forward() });
+    expect(result.intermediateConfig.nat_rules[0]).toMatchObject({
+      type: 'destination', match_port: '8443', translated_port: '443', translated_dst: '192.168.10.20',
+    });
+    expect(policy(result, 'web')).toMatchObject({ dst_addresses: ['192.168.10.20'], services: ['tcp-443'], action: 'allow' });
+    const commands = setOutput(result).join('\n');
+    expect(commands).toMatch(/destination rule-set \S+ rule web match destination-port 8443/);
+    expect(commands).toMatch(/destination pool \S+ address port 443/);
+  });
+
+  it('puts a pass=pass forward on top and drops untranslated traffic', () => {
+    const result = parse({ nat: forward('', 'pass'), mvc: rule('deny', { action: 'block', interface: 'wan' }) });
+    expect(policies(result)[0].name).toBe('web');
+    expect(setOutput(result).join('\n')).toContain('then permit destination-address drop-untranslated');
+    expect(xmlOutput(result)).toContain('<drop-untranslated/>');
+  });
+
+  it('emits a nordr row as a destination NAT exemption', () => {
+    const exemption = `<rule><nordr>1</nordr><interface>wan</interface><protocol>tcp</protocol><source><address>192.0.2.50</address></source>
+      <destination><network>wanip</network><port>8443</port></destination><descr>skip</descr></rule>`;
+    const result = parse({ nat: exemption + forward() });
+    expect(setOutput(result).join('\n')).toMatch(/rule skip then destination-nat off/);
+    expect(xmlOutput(result)).toContain('<destination-nat><off/></destination-nat>');
+  });
+
+  it('drops later forwards when an exemption cannot be expressed', () => {
+    const exemption = `<rule><nordr>1</nordr><interface>wan</interface><protocol>tcp</protocol><source><address>nope</address></source>
+      <destination><network>wanip</network></destination><descr>skip</descr></rule>`;
+    const result = parse({ nat: exemption + forward('', '') });
+    expect(result.intermediateConfig.nat_rules.filter((item) => item.type === 'destination')).toEqual([]);
+    expect(messages(result)).toMatch(/"web".*not converted/);
+  });
+
+  const manual = '<rule><interface>wan</interface><sequence>1</sequence><source><network>lan</network></source><destination><any>1</any></destination><target>203.0.113.9</target><descr>manual</descr></rule>';
+  const names = (mode) => parse({ nat: `<outbound><mode>${mode}</mode>${manual}</outbound>` })
+    .intermediateConfig.nat_rules.map((item) => item.name);
+
+  it.each([
+    ['automatic', ['automatic-outbound-wan']],
+    ['hybrid', ['manual', 'automatic-outbound-wan']],
+    ['advanced', ['manual']],
+    ['disabled', []],
+  ])('honours outbound mode %s', (mode, expected) => {
+    expect(names(mode)).toEqual(expected);
+  });
+
+  it('converts a one-to-one rule to static NAT', () => {
+    const result = parse({ mvcNat: '<onetoone><rule><enabled>1</enabled><interface>wan</interface><type>binat</type><source_net>192.168.10.30</source_net><destination_net>any</destination_net><external>203.0.113.30</external><description>one</description></rule></onetoone>' });
+    expect(setOutput(result).join('\n')).toMatch(/static rule-set \S+ rule one then static-nat prefix 192.168.10.30\/32/);
+  });
+});
+
+describe('secrets', () => {
+  const secrets = ['HASH-SECRET', 'OTP-SECRET', 'API-SECRET', 'KEY-SECRET', 'PSK-SECRET', 'PRV-SECRET', 'ALIAS-SECRET', 'URL-SECRET'];
+  const text = xml({
+    aliases: `<alias><enabled>1</enabled><name>feed</name><type>urltable</type><content>https://u:URL-SECRET@example.com/l</content><password>ALIAS-SECRET</password></alias>`,
+    extra: `<system><user><name>root</name><password>HASH-SECRET</password><otp_seed>OTP-SECRET</otp_seed><apikeys><item><key>API-SECRET</key><secret>KEY-SECRET</secret></item></apikeys></user></system>
+      <cert><prv>PRV-SECRET</prv></cert><ipsec><phase1><pre-shared-key>PSK-SECRET</pre-shared-key></phase1></ipsec>`,
+    mvc: rule('uses-feed', { source_net: 'feed' }),
+  });
+
+  it('keeps secrets out of the config, warnings and output', () => {
+    const result = parseOpnsenseConfig(text);
+    const everything = JSON.stringify([result.intermediateConfig, result.warnings, setOutput(result), xmlOutput(result)]);
+    for (const secret of secrets) expect(everything).not.toContain(secret);
+  });
+
+  it('is redacted by the sanitizer', () => {
+    const { text: sanitizedText } = redactConfigSecrets(text);
+    for (const secret of secrets.filter((value) => value !== 'URL-SECRET')) expect(sanitizedText).not.toContain(secret);
+  });
+});
+
+describe('interfaces, routes and leftovers', () => {
+  it('maps BSD device names', () => {
+    expect(mapInterfaceName('vtnet1')).toBe('ge-0/0/1.0');
+    expect(mapInterfaceName('ix0.100')).toBe('xe-0/0/0.100');
+  });
+
+  it('converts static routes and the default gateway, and lists what is not converted', () => {
+    const result = parse({
+      extra: `<gateways><gateway_item><name>WAN_GW</name><interface>wan</interface><gateway>203.0.113.1</gateway><defaultgw>1</defaultgw></gateway_item></gateways>
+        <staticroutes><route><network>198.51.100.0/24</network><gateway>WAN_GW</gateway></route></staticroutes><openvpn/><dhcpd><lan/></dhcpd>`,
+    });
+    expect(setOutput(result)).toEqual(expect.arrayContaining([
+      'set routing-options static route 0.0.0.0/0 next-hop 203.0.113.1',
+      'set routing-options static route 198.51.100.0/24 next-hop 203.0.113.1',
+    ]));
+    expect(messages(result)).toMatch(/Not converted:.*DHCP/);
+  });
+});
+
+describe('end to end', () => {
+  const result = parse({
+    aliases: alias('web_server', 'host', '192.168.10.20') + alias('web_ports', 'port', '80\n443'),
+    mvc: rule('Block SMTP', { action: 'block', quick: 0, protocol: 'TCP', source_net: 'lan', destination_port: 25 })
+      + rule('Allow web', { sequence: 2, protocol: 'TCP', source_net: 'lan', destination_net: 'web_server', destination_port: 'web_ports', log: 1 }),
+    nat: '<outbound><mode>automatic</mode></outbound>',
+  });
+
+  it('renders set commands with every reference defined', () => {
+    const commands = setOutput(result);
+    const text = commands.join('\n');
+    expect(text).not.toMatch(/CAVEAT|UNMAPPED|^deactivate/m);
+    expect(text).toContain('set security zones security-zone lan interfaces ge-0/0/1.0');
+    expect(text).toContain('set security policies global policy Allow-web match source-address lan_network');
+    expect(text).toContain('set security nat source rule-set');
+    const order = ['policy Allow-web then permit', 'policy Block-SMTP then deny', 'policy default-deny then deny']
+      .map((needle) => commands.findIndex((line) => line.includes(needle)));
+    expect(order.every((index, position) => index > (order[position - 1] ?? -1))).toBe(true);
+  });
+
+  it('renders XML in the same order', () => {
+    const output = xmlOutput(result);
+    expect(output.indexOf('<name>Allow-web</name>')).toBeLessThan(output.indexOf('<name>Block-SMTP</name>'));
+    expect(output).not.toContain('inactive="inactive"');
+  });
+});
+
+describe('the parsing-skill fixture', () => {
+  // skills/parsing-opnsense-configs/references/fixture-minimal-input.md, trimmed to what orders the rules.
+  const mvc = (description, sequence, extra) => rule(description, { sequence, ...extra });
+  const result = parse({
+    interfaces: `${INTERFACES.replace('</interfaces>', '<INSIDE><enable>1</enable><if>INSIDE</if><type>group</type></INSIDE></interfaces>')}
+      <ifgroups><ifgroupentry><ifname>INSIDE</ifname><members>lan,opt1</members><sequence>0</sequence></ifgroupentry></ifgroups>`,
+    mvc: mvc('Block outbound SMTP', 100, { action: 'block', quick: 0, protocol: 'TCP', source_net: 'lan', destination_port: 25 })
+      + mvc('Reject partner range', 200, { action: 'reject', source_net: 'lan', destination_net: '198.51.100.0/24,retired_hosts' })
+      + mvc('Block SMB egress', 300, { action: 'block', interface: 'wan', direction: 'out', protocol: 'TCP', destination_port: 445 })
+      + mvc('Block telnet from inside', 400, { action: 'block', interface: 'INSIDE', protocol: 'TCP', destination_port: 23 })
+      + mvc('Floating NTP', 500, { quick: 0, interface: 'lan,opt1,opt2', protocol: 'UDP', destination_port: 123 })
+      + mvc('Allow archive SMB egress', 250, { interface: 'wan', direction: 'out', protocol: 'TCP', destination_net: '192.0.2.9', destination_port: 445 }),
+  });
+
+  it('orders the rules as the expected output does', () => {
+    expect(policies(result).map((item) => item.name)).toEqual(['Block SMB egress', 'Block telnet from inside',
+      'Reject partner range', 'Block outbound SMTP', 'Floating NTP', 'default-deny']);
+    expect(policy(result, 'Block telnet from inside').src_zones).toEqual(['lan', 'opt1']);
+    expect(policy(result, 'Floating NTP').src_zones).toEqual(['lan', 'opt1']);
+    expect(policy(result, 'Reject partner range')).toMatchObject({ dst_addresses: ['198.51.100.0/24'], disabled: false });
+    expect(policy(result, 'Block SMB egress')).toMatchObject({ dst_zones: ['wan'], disabled: true });
+  });
+});
+
+describe('sample config', () => {
+  it('parses and converts to set and XML with every active rule defined', () => {
+    expect(detectVendor(SAMPLE_CONFIGS.opnsense_basic.xml).vendor).toBe('opnsense');
+    const result = parseOpnsenseConfig(SAMPLE_CONFIGS.opnsense_basic.xml);
+    expect(setOutput(result).join('\n')).not.toMatch(/CAVEAT|UNMAPPED|^deactivate/m);
+    expect(xmlOutput(result)).not.toContain('inactive="inactive"');
+  });
+});
+
+describe('hostile input', () => {
+  it('detects the root in linear time behind many comments', () => {
+    const started = Date.now();
+    expect(detectVendor(`${'<!--c-->'.repeat(5000)}<config/>`).vendor).not.toBe('opnsense');
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('does not expand entities or take prototype names as actions', () => {
+    const result = parseOpnsenseConfig(`<!DOCTYPE opnsense [<!ENTITY a "EXPANDED">]>${xml({
+      mvc: rule('&a;', { action: 'constructor' }),
+    }).replace('<?xml version="1.0"?>', '')}`);
+    expect(JSON.stringify(result.intermediateConfig)).not.toContain('EXPANDED');
+    expect(policies(result)[0]).toMatchObject({ action: 'deny', disabled: true });
+  });
+});
