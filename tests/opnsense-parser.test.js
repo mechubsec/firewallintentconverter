@@ -73,6 +73,16 @@ describe('aliases', () => {
     expect(policy(result, 'r')).toMatchObject({ services: ['both-tcp'], disabled: false });
   });
 
+  it('limits how deep port aliases nest, not how many one alias lists', () => {
+    const count = 40;
+    const names = Array.from({ length: count }, (_, index) => `p${index}`);
+    const wide = names.map((name, index) => alias(name, 'port', `${1000 + index}`)).join('') + alias('top', 'port', names.join('\n'));
+    const deep = names.map((name, index) => alias(name, 'port', index + 1 < count ? `p${index + 1}` : '80')).join('') + alias('top', 'port', 'p0');
+    const mvc = rule('r', { action: 'block', protocol: 'TCP', destination_port: 'top' });
+    expect(parse({ aliases: wide, mvc }).intermediateConfig.service_groups[0].members).toHaveLength(count);
+    expect(policy(parse({ aliases: deep, mvc }), 'r').disabled).toBe(true);
+  });
+
   it('resolves host, network, port and nested aliases', () => {
     const result = parse({ aliases, mvc: rule('r', { protocol: 'TCP', source_net: 'all_web', destination_port: 'ports' }) });
     const config = result.intermediateConfig;
@@ -263,12 +273,15 @@ describe('interfaces, routes and leftovers', () => {
   });
 
   it.each([
-    ['its own VLAN', 'vtnet0.100', 'ge-0/0/0'],
-    ['a VLAN of another port', 'vtnet7.100', 'ge-0/0/2'],
-    ['another port', 'vtnet7', 'ge-0/0/2'],
-  ])('a default port mapped by the user to %s', (_, source, expected) => {
+    ['its own VLAN', { 'vtnet0.100': 'ge-0/0/0.100' }, 'ge-0/0/0'],
+    ['its own VLAN on unit 0', { 'vtnet0.100': 'ge-0/0/0.0' }, 'ge-0/0/2'],
+    ['its own VLAN without a unit', { 'vtnet0.100': 'ge-0/0/0' }, 'ge-0/0/2'],
+    ['its own VLAN on the unit of another', { 'vtnet0.100': 'ge-0/0/0.200' }, 'ge-0/0/2'],
+    ['a VLAN of another port', { 'vtnet7.100': 'ge-0/0/0.100' }, 'ge-0/0/2'],
+    ['its own VLAN and another port', { 'vtnet0.100': 'ge-0/0/0.100', 'vtnet7': 'ge-0/0/0' }, 'ge-0/0/2'],
+  ])('a default port mapped by the user to %s', (_, user, expected) => {
     const config = { metadata: { default_interface_mappings: { vtnet0: 'ge-0/0/0', vtnet1: 'ge-0/0/1' } } };
-    expect(withDefaultInterfaceMappings(config, { [source]: 'ge-0/0/0.100' })).toMatchObject({ vtnet0: expected, vtnet1: 'ge-0/0/1' });
+    expect(withDefaultInterfaceMappings(config, user)).toMatchObject({ ...user, vtnet0: expected, vtnet1: 'ge-0/0/1' });
   });
 
   it('converts static routes and the default gateway, and lists what is not converted', () => {

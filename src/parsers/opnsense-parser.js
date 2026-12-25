@@ -421,14 +421,15 @@ function addService(context, name, fields) {
 }
 
 /** One port, range or port alias -> ["80", "8000-8010"]; null when something in it is unknown. */
-function portList(context, value, seen = new Set()) {
+function portList(context, value, seen = new Set(), depth = 0) {
   const alias = context.aliases.get(value);
   if (alias?.type === 'port') {
+    // The result is a union, so an alias that was read before adds nothing.
     if (seen.has(value)) return [];
-    if (seen.size >= MAX_ALIAS_DEPTH) return null;
+    if (depth >= MAX_ALIAS_DEPTH) return null;
     seen.add(value);
     if (!alias.enabled) return [];
-    const parts = alias.entries.map((entry) => portList(context, entry, seen));
+    const parts = alias.entries.map((entry) => portList(context, entry, seen, depth + 1));
     return parts.some((part) => part === null) ? null : unique(parts.flat());
   }
   const ports = value.split(/[-:]/).map((part) => (Object.hasOwn(PORT_NAMES, part) ? PORT_NAMES[part] : part));
