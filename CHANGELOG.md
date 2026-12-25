@@ -2,14 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.5.0] - 2026-12-25
 
-The SonicWall importer is built from public documentation and synthetic data
-and is untested against a real SonicWall export. Review its output; the list
-below covers the cases that are tested, not every SonicOS setting.
+**Version 1.4.1 and earlier could export wrong addresses.** The page hides
+addresses before it parses a config, on every parse and without asking, and puts
+them back when you export. That could give wrong subnets, wrong masks or another
+object's address, usually without a warning. For example, 1.4.1 exports
+`172.16.0.0/16` and `172.20.0.0/16` both as `10.0.0.0/16`.
 
-The Check Point importer was built from public documentation and synthetic data
-and is untested against a real export.
+If you used output from the page:
+
+- Do not rely on it. Load the original source config in 1.5.0, convert it again
+  and compare the result with what you used or pushed to a device.
+- Look first at address-book entries, interface addresses, routes, NAT, VPN
+  endpoints and traffic selectors.
+- Do not continue from a project saved by an earlier version: it still holds the
+  wrong addresses.
+
+**Some names stay readable in the hidden text.** Check it before you share it or
+send it to an AI provider. These are not hidden:
+
+- rule names, for every vendor
+- all names in AWS, Azure, GCP, Check Point, SonicWall and OPNsense configs, and
+  service names in Huawei configs
+- usual zone names (`trust`, `untrust`, `inside`, `outside`, `internet`,
+  `public`, `guest`, `lan`, `wan`, `dmz`, `mgmt`) and hardware interface names
+- names that are also words of the config syntax, and predefined services
+- names listed as "Readable Name" under Sanitized Objects
+
+**The Check Point and SonicWall imports have never been tried on a real export.**
+They are built from public documentation and made-up data. Compare every
+converted rule and NAT entry with the source before you use the output. The
+OPNsense import has not been checked against a real firewall either.
 
 ### Added
 - OPNsense `config.xml` as a source (interfaces, aliases, services, filter
@@ -96,6 +120,12 @@ and is untested against a real export.
   an active permit for application any. The application is now kept, and the
   rule is deactivated when the application has no Junos equivalent. Re-export
   FortiGate policies that set an `application-list` (#191).
+- SRX `set` lines with several statements, such as `match source-address any
+  destination-address web application x`, lost all but the first, so the
+  converted policy allowed more than the source. A global policy lost its
+  `from-zone` and `to-zone` and applied to every zone. Convert SRX sources that
+  use either form again. Global policies now come after zone policies, the order
+  Junos uses (#192).
 - **Earlier versions could export wrong subnets and addresses from the page.**
   The page replaced each address with an unrelated placeholder before parsing
   and restored them with plain text substitution. Subnets came out wrong
@@ -147,7 +177,6 @@ and is untested against a real export.
 - The sanitizer no longer renames PAN-OS interface addresses as objects,
   breaks JSON strings that mention "application" or "address", or renames the
   FortiGate keyword `edit`. These dropped addresses or whole rule sets.
-
 - Hiding names no longer changes what a config does. A zone, interface or object
   name is now replaced at every place it is used, or left readable everywhere, so
   rules are no longer deactivated and NAT rules, VIP pools, address-set entries,
@@ -157,16 +186,22 @@ and is untested against a real export.
 
 ### Changed
 - More names are hidden than before, but some stay readable that used to be
-  hidden in places: words the syntax also uses, usual zone names (`trust`,
-  `untrust`, `inside`, `outside`, `internet`, `public`, `guest`), hardware
-  interface names, and predefined services. A name kept because one of its uses
-  could not be replaced is listed as "Readable Name" under Sanitized Objects.
-  Names in JSON exports and in OPNsense `config.xml` are not hidden; check these
-  before you share the text.
+  hidden in places. The top of this section lists them. A name kept because one of
+  its uses could not be replaced is listed as "Readable Name" under Sanitized
+  Objects.
 
-### Known limitation
+### Known limitations
 - Domain names, e-mail addresses and BGP AS numbers are hidden but not restored
   in the output, so check `dns-name` and AS number lines.
+- Some configs stop with an error and give no output, as in earlier versions. 13
+  of the 25 built-in samples are affected:
+  - PAN-OS, FortiGate and ASA configs with a VPN whose IKE gateway names an
+    interface instead of an address
+  - SRX and Huawei configs with a schedule that gives seconds (`08:00:00`)
+  - SRX configs with logical systems that use the same zone name, if you keep them
+    as a single config instead of splitting them
+  - AWS, Azure and GCP configs with a custom port, for XML output only; set
+    commands work
 
 ## [1.4.1] - 2026-11-12
 
