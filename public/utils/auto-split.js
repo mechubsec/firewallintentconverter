@@ -35,7 +35,8 @@ export function autoSplitRoutingContexts(intermediateConfig) {
     if (ctxZoneNames.size === 0) continue;
 
     // Filter zones belonging to this context
-    const zones = (intermediateConfig.zones || []).filter(z => ctxZoneNames.has(z.name));
+    const ownedByCtx = item => !item._logical_system || item._logical_system === ctx.name;
+    const zones = (intermediateConfig.zones || []).filter(z => ctxZoneNames.has(z.name) && ownedByCtx(z));
 
     // Filter policies by _vsys/_logical_system tag or zone membership
     const policies = (intermediateConfig.security_policies || []).filter(p => {
@@ -131,7 +132,7 @@ export function autoSplitRoutingContexts(intermediateConfig) {
 
     // Schedules, screen config, etc. — include all (shared)
     const schedules = intermediateConfig.schedules || [];
-    const screenConfig = intermediateConfig.screen_config || [];
+    const screenConfig = (intermediateConfig.screen_config || []).filter(ownedByCtx);
 
     // Sanitize LS name for Junos compatibility
     const baseLsName = sanitizeLsName(ctx.name);

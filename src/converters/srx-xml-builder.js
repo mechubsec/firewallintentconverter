@@ -40,6 +40,7 @@ import {
   warnZonesWithoutHostInbound,
 } from './srx-host-inbound.js';
 import { planNat } from './nat-plan.js';
+import { separateLogicalSystemZones } from './logical-system-zones.js';
 
 /**
  * Builds a Junos XML configuration from the intermediate config.
@@ -51,6 +52,8 @@ import { planNat } from './nat-plan.js';
 export function buildSrxXml(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
+  const separated = separateLogicalSystemZones(config);
+  config = separated.config;
   interfaceMappings = withDefaultInterfaceMappings(config, interfaceMappings);
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
@@ -76,7 +79,7 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
   };
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
   interfaceMappings = lagResolution.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings];
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
   };

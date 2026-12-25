@@ -38,6 +38,7 @@ import { validateJunosInput } from '../security/junos-input-validation.js';
 import { versionStamp } from '../version.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
 import { planNat } from './nat-plan.js';
+import { separateLogicalSystemZones } from './logical-system-zones.js';
 import {
   planJunosIdentifiers,
   planMergedJunosIdentifiers,
@@ -78,6 +79,8 @@ const ROOT_SYSTEM_SERVICE_LINE = /^set system services (ssh( port \d+)?$|web-man
 export function convertToSrxSetCommands(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
+  const separated = separateLogicalSystemZones(config);
+  config = separated.config;
   interfaceMappings = withDefaultInterfaceMappings(config, interfaceMappings);
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
@@ -97,7 +100,7 @@ export function convertToSrxSetCommands(config, interfaceMappings = {}, targetCo
   commands.push(setComment(versionStamp(options.llmModel), 'version'));
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
   interfaceMappings = lagResolution.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings];
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
     zones_converted: 0,

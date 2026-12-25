@@ -270,6 +270,8 @@ function parseMultiContextSrx(tree, setCommands, lsNode, lsNames, tenantNode, te
     // Tag all items
     parsed.policies.forEach(p => { p._logical_system = lsName; p._rule_index = ++ruleIndex; });
     parsed.natRules.forEach(r => { r._logical_system = lsName; });
+    // Zone names repeat across contexts; these carry or point at one.
+    [...parsed.zones, ...parsed.screenConfig, ...parsed.interfaces].forEach(item => { item._logical_system = lsName; });
 
     allZones.push(...parsed.zones);
     allAddressObjects.push(...parsed.addressObjects);
@@ -320,6 +322,8 @@ function parseMultiContextSrx(tree, setCommands, lsNode, lsNames, tenantNode, te
     const parsed = parseContextSubTree(subTree, tSetCmds, ctxLabel, tName, warnings);
     parsed.policies.forEach(p => { p._logical_system = tName; p._rule_index = ++ruleIndex; });
     parsed.natRules.forEach(r => { r._logical_system = tName; });
+    // Zone names repeat across contexts; these carry or point at one.
+    [...parsed.zones, ...parsed.screenConfig, ...parsed.interfaces].forEach(item => { item._logical_system = tName; });
 
     allZones.push(...parsed.zones);
     allAddressObjects.push(...parsed.addressObjects);
