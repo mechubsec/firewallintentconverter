@@ -55,6 +55,9 @@ export function parseCheckPointConfig(configText) {
   const uidMap = buildUidMap(configJson, warnings);
 
   renameMisleadingServices(uidMap, warnings);
+  for (const obj of uidMap.values()) {
+    if (obj?.comments) obj.comments = singleLine(obj.comments);
+  }
 
   // 4. Extract version and gateway info
   const version = extractVersion(configJson);
@@ -169,6 +172,11 @@ export function parseCheckPointConfig(configText) {
   };
 }
 
+
+/** Check Point comments may span lines, which the Junos serializer rejects. */
+function singleLine(text) {
+  return String(text ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+}
 
 /** Renames repeated names to `name-2`, `name-3`, … skipping names another rule already has. */
 function makeNamesUnique(rules, element, warnings) {
@@ -1248,7 +1256,7 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
   const ruleName = rule.name || `Rule-${ruleIndex}`;
   const ruleNumber = rule['rule-number'] || rule['position'] || ruleIndex;
   const enabled = rule.enabled !== false; // default to enabled
-  const comments = rule.comments || rule.comment || '';
+  const comments = singleLine(rule.comments || rule.comment || '');
   const sectionName = rule._sectionName || '';
 
   // Separate identity references (access-role) from address objects in source
@@ -1437,7 +1445,9 @@ function synthesizeAutoNat(configJson, uidMap, warnings) {
   const listed = [
     ...flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase),
     ...flattenNatRulebase(configJson['nat-rules']),
-  ].filter(row => row['auto-generated'] !== false);
+  // An exemption row says nothing about whether the object's own translation is listed
+  ].filter(row => row['auto-generated'] !== false
+    && !(row['auto-generated'] === undefined && isOriginalObject(row['translated-source'], uidMap)));
   const covered = new Set(listed.flatMap(row => (
     ['original-source', 'original-destination'].map(cell => extractUidString(row[cell]))
   )));
@@ -1968,7 +1978,7 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
       ? transDst : null,
     translated_port: (transSvc && transSvc !== 'any' && transSvc !== origSvc)
       ? transSvc : null,
-    description: rule.comments || `NAT rule ${ruleIndex}`,
+    description: singleLine(rule.comments) || `NAT rule ${ruleIndex}`,
     _rule_index: ruleIndex,
   };
 }

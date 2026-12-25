@@ -180,3 +180,24 @@ describe('automatic hide rows that show the object itself as translated source',
     expect(intermediateConfig.nat_rules[0].translated_src).toEqual({ type: 'dynamic-ip-pool', addresses: ['lan-nat'] });
   });
 });
+
+describe('multi-line comments', () => {
+  it('flattens them instead of aborting the conversion', () => {
+    const extra = [{ uid: 'h', type: 'host', name: 'h', 'ipv4-address': '192.0.2.9', comments: 'first\r\nsecond' }];
+    const { commands } = one({ source: ['h'], comments: 'line1\nset system services telnet' }, extra);
+    expect(commands.join('\n')).toContain('description "first second"');
+    expect(commands.filter((line) => line.startsWith('set system'))).toEqual([]);
+  });
+});
+
+describe('an exemption row without the auto-generated flag', () => {
+  it('does not hide the automatic NAT of its object', () => {
+    const srv = {
+      uid: 'srv', type: 'host', name: 'srv', 'ipv4-address': '192.0.2.30',
+      'nat-settings': { 'auto-rule': true, method: 'static', 'ipv4-address': '203.0.113.30' },
+    };
+    const row = { type: 'nat-rule', method: 'hide', 'original-source': 'srv', 'original-destination': 'web', 'translated-source': 'orig' };
+    const { intermediateConfig } = parse({ 'nat-rulebase': { rulebase: [row] } }, [srv]);
+    expect(intermediateConfig.nat_rules.map((each) => each.name)).toContain('auto-srv');
+  });
+});
