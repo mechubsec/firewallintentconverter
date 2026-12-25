@@ -311,6 +311,19 @@ describe('address mapping', () => {
     expect(restoreSanitized(hidden, replacements)).toEqual({ text, unresolved: [] });
   });
 
+  it('restores interface names in converted output', async () => {
+    const source = 'set interfaces uplink-core unit 0 family inet address 10.1.1.1/24\nset security zones security-zone branch-office interfaces uplink-core.0';
+    const { sanitizedText, replacements } = sanitizeConfig(source);
+    expect(replacements).toContainEqual({ type: 'interface', placeholder: 'intf-0', original: 'uplink-core', restore: true });
+    const convert = async text => (await convertConfig((await parseConfig(text)).intermediateConfig, 'set')).output.commands.join('\n');
+    const hidden = await convert(sanitizedText);
+    expect(hidden).toContain('intf-0');
+    const { text, unresolved } = restoreSanitized(hidden, replacements);
+    expect(unresolved).toEqual([]);
+    expect(text).toContain('uplink-core');
+    expect(text).not.toMatch(/intf-\d/);
+  });
+
   it('refuses a name placeholder only when the name it stands for is gone', () => {
     const state = { hiddenText: 'x', sanitizationTable: [{ type: 'zone', placeholder: 'zone-0', original: 'branch-office', restore: true }] };
     expect(hiddenTextRefusal('security-zone zone-0', state)).toMatch(/still holds placeholders/);
