@@ -105,6 +105,31 @@ describe('SonicWall conditions the schema cannot express', () => {
     expect(result.warnings.some(item => item.message.includes('mix manual and automatic priority'))).toBe(true);
   });
 
+  it.each([
+    ['a specific automatic deny', { action: 'deny', source: { address: { name: 'h' }, port: { any: true } } }, true],
+    ['an automatic deny of everything, which SonicOS puts last', { action: 'deny' }, false],
+    ['a disabled automatic deny', { action: 'deny', source: { address: { name: 'h' }, port: { any: true } }, enable: false }, false],
+    ['an automatic deny of another zone pair', { action: 'deny', source: { address: { name: 'h' }, port: { any: true } }, to: 'DMZ' }, false],
+    ['an automatic allow', { source: { address: { name: 'h' }, port: { any: true } } }, false],
+  ])('a manual allow whose order is unknown beside %s', (_label, automatic, disabled) => {
+    const result = parse({ ...CONFIG, access_rules: [
+      rule('auto', { priority: { auto: true }, ...automatic }), rule('manual allow', { priority: { manual: 5 } }),
+      rule('manual deny', { priority: { manual: 6 }, action: 'deny' }),
+    ] });
+    const byName = Object.fromEntries(result.intermediateConfig.security_policies.map(p => [p.name, p.disabled]));
+    expect(byName).toEqual({ 'manual allow': disabled, 'manual deny': false, auto: automatic.enable === false });
+    expect(result.warnings.some(item => /"manual allow".*"auto"/.test(item.message) && /order/.test(item.message) && !/mix manual/.test(item.message))).toBe(disabled);
+  });
+
+  it('compares priorities within one address family only', () => {
+    const result = parse({ ...CONFIG, access_rules: [
+      rule('v4 deny', { priority: { auto: true }, action: 'deny', source: { address: { name: 'h' }, port: { any: true } } }),
+      { ipv6: { ...rule('v6 allow', { priority: { manual: 1 }, source: { address: { name: 'h6' }, port: { any: true } } }).ipv4 } },
+    ] });
+    expect(result.intermediateConfig.security_policies.map(p => p.disabled)).toEqual([false, false]);
+    expect(result.warnings.some(item => item.message.includes('mix manual'))).toBe(false);
+  });
+
   it('notes that SonicOS deny resets while discard drops', () => {
     const result = parse({ access_rules: [rule('d', { action: 'deny' })] });
     expect(result.warnings.some(item => item.message.includes('TCP reset'))).toBe(true);

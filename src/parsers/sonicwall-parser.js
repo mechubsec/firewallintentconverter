@@ -674,7 +674,10 @@ function parseJsonAccessRules(config, warnings) {
   const rank = rule => manualPriority(rule) ?? Number.MAX_SAFE_INTEGER;
   const ipv6Set = new Set(ipv6Rules);
   allRules.sort((a, b) => rank(a) - rank(b));
-  warnMixedPriority(allRules, manualPriority, warnings);
+  // SonicOS orders IPv4 and IPv6 rules separately
+  const unknownOrder = new Map([false, true].flatMap(isIpv6 => (
+    [...checkMixedPriority(allRules.filter(rule => ipv6Set.has(rule) === isIpv6), manualPriority, warnings)]
+  )));
 
   const uniqueName = uniqueNamer('security-rule', warnings);
   for (const rule of allRules) {
@@ -756,7 +759,7 @@ function parseJsonAccessRules(config, warnings) {
       source_users: srcUsers,
       _rule_index: ruleIndex++,
       _sonicwall: {
-        unexpressed: unexpressedConditions(rule, scheduleName),
+        unexpressed: [...unexpressedConditions(rule, scheduleName), ...(unknownOrder.get(rule) ?? [])],
         family: ipv6Set.has(rule) ? 'v6' : 'v4',
         uuid,
         priority,
@@ -793,8 +796,16 @@ function parseJsonAccessRules(config, warnings) {
   return policies;
 }
 
-/** Warns when one zone pair mixes numbered and automatic priorities: their relative order is unknown. */
-function warnMixedPriority(rules, manualPriority, warnings) {
+/**
+ * Warns when one zone pair mixes numbered and automatic priorities: their relative order is unknown.
+ * Returns, for each numbered allow, the automatic denies that may come before it on the SonicWall.
+ */
+function checkMixedPriority(rules, manualPriority, warnings) {
+  const unknownOrder = new Map();
+  // SonicOS places automatic rules by how specific they are, so a deny of everything comes last
+  const deniesAll = rule => [resolveAddress(rule.source?.address), resolveAddress(rule.destination?.address), resolveService(rule.service)]
+    .every(names => names.includes('any'));
+  const isAllow = rule => /^(allow|permit)$/i.test(rule.action);
   const pairs = new Map();
   for (const rule of rules) {
     const pair = `${rule.from} to ${rule.to}`;
@@ -808,7 +819,14 @@ function warnMixedPriority(rules, manualPriority, warnings) {
     warnings.push(createWarning('warning', 'security-rule',
       `Rules from ${pair} mix manual and automatic priority (${names}); manual ones were placed first`,
       'Compare the rule order with the SonicWall GUI before using the output'));
+    const denies = members.filter(rule => manualPriority(rule) === null && !isAllow(rule) && !isSwitchedOff(rule) && !deniesAll(rule))
+      .map(rule => `"${rule.name || rule.comment || 'unnamed'}"`);
+    if (denies.length === 0) continue;
+    for (const rule of members.filter(member => manualPriority(member) !== null && isAllow(member))) {
+      unknownOrder.set(rule, [`its order relative to the automatic deny ${denies.join(', ')}`]);
+    }
   }
+  return unknownOrder;
 }
 
 const ALWAYS_SCHEDULE = /^always([ _-]?on)?$/i;

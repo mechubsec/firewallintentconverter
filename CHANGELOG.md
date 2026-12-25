@@ -15,6 +15,9 @@ below covers the cases that are tested, not every SonicOS setting.
   wildcard FQDN objects among them), an unrecognised or unreadable setting, or
   an address family Junos would not keep apart.
 - `enable: false` (boolean or string) rules are no longer emitted as active.
+- A SonicWall allow with a manual priority is deactivated when its zone pair also
+  has an automatic-priority deny, because the export does not give their order. A
+  deny of everything does not count: SonicOS places it last.
 - A custom service or group named like a Junos predefined application is
   renamed `<name>-custom` so its own ports are kept, unless its protocol and
   port are that application's.
