@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { convertConfig, parseConfig, sanitizeConfig } from '../public/utils/engine.js';
-import { isLegacyTable, replaceAddresses, restoreSanitized } from '../public/utils/address-map.js';
+import { hiddenTextRefusal, isLegacyTable, replaceAddresses, restoreSanitized } from '../public/utils/address-map.js';
 import { SAMPLE_CONFIGS } from '../public/components/sample-configs.jsx';
 
 const restore = (text, table) => restoreSanitized(text, table).text;
@@ -309,6 +309,13 @@ describe('address mapping', () => {
     // 192.0.0.0 is also a netmask, so it stays.
     expect(hidden).not.toMatch(/ (?:1|9|10|11|172|173|192(?!\.0\.0\.0)|193)\./);
     expect(restoreSanitized(hidden, replacements)).toEqual({ text, unresolved: [] });
+  });
+
+  it('refuses a name placeholder only when the name it stands for is gone', () => {
+    const state = { hiddenText: 'x', sanitizationTable: [{ type: 'zone', placeholder: 'zone-0', original: 'branch-office', restore: true }] };
+    expect(hiddenTextRefusal('security-zone zone-0', state)).toMatch(/still holds placeholders/);
+    expect(hiddenTextRefusal('security-zone zone-0\nsecurity-zone branch-office', state)).toBeNull();
+    expect(hiddenTextRefusal('security-zone zone-01', state)).toBeNull();
   });
 
   it('knows a table saved by an earlier version by its missing blocks', () => {
