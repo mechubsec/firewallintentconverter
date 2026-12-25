@@ -834,11 +834,11 @@ function isSwitchedOff(rule) {
   return [rule.enable, rule.enabled].some(value => value === false || value === 'false');
 }
 
-/** True when an address or service reference is in a shape this parser resolves. */
-function isKnownReference(field) {
+/** True when an address or service reference is in a shape this parser resolves. Only NAT has `original`. */
+function isKnownReference(field, allowOriginal = false) {
   if (field === undefined || field === null || typeof field === 'string') return true;
   const isNamed = item => typeof (item?.name ?? item?.group) === 'string';
-  const isFlagged = item => [item?.any, item?.original].some(flag => flag === true || flag === 'true');
+  const isFlagged = item => [item?.any, allowOriginal && item?.original].some(flag => flag === true || flag === 'true');
   const isReference = item => isFlagged(item) || isNamed(item);
   if (Array.isArray(field)) return field.length > 0 && field.every(item => typeof item === 'string' || isReference(item));
   return isReference(field);
@@ -1072,7 +1072,7 @@ function parseJsonNatPolicies(config, context, warnings) {
     let reason = '';
     if (isSwitchedOff(rule)) reason = 'it is disabled on the SonicWall';
     else if (![source, destination, rule.translated_source, rule.translated_destination]
-      .every(field => !Array.isArray(field) && isKnownReference(field))) {
+      .every(field => !Array.isArray(field) && isKnownReference(field, true))) {
       reason = 'an address reference is in an unrecognised shape';
     } else if (match === null) reason = 'its match service is not a single TCP/UDP service';
     else if (translatedService === null || translatedService?.port.includes('-')) reason = 'its translated service is not a single port';
