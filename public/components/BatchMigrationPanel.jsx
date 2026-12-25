@@ -20,7 +20,7 @@ const STATUS = {
 const VENDOR_LABELS = {
   panos: 'PAN-OS', srx: 'SRX', fortigate: 'FortiGate',
   cisco_asa: 'Cisco ASA', checkpoint: 'Check Point',
-  sonicwall: 'SonicWall', huawei_usg: 'Huawei USG',
+  sonicwall: 'SonicWall', huawei_usg: 'Huawei USG', opnsense: 'OPNsense',
   aws_sg: 'AWS SG', azure_nsg: 'Azure NSG', gcp_fw: 'GCP FW',
 };
 

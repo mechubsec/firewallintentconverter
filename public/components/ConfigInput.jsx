@@ -81,6 +81,7 @@ const SOURCE_META = [
   { id: 'checkpoint',      label: 'Check Point R80+',  mono: 'CP',  color: '#E6097E', group: 'vendor', secondary: 'Check Point policy import' },
   { id: 'sonicwall',       label: 'SonicWall',         mono: 'SW',  color: '#FF6C2C', group: 'vendor', secondary: 'SonicOS config import' },
   { id: 'huawei_usg',      label: 'Huawei USG',        mono: 'HW',  color: '#E40012', group: 'vendor', secondary: 'Huawei VRP config import' },
+  { id: 'opnsense',        label: 'OPNsense',          mono: 'OPN', color: '#D94F00', group: 'vendor', secondary: 'config.xml backup import' },
   { id: 'aws_sg',          label: 'AWS SG',            mono: 'AWS', color: '#FF9900', group: 'cloud',  secondary: 'AWS Security Groups import' },
   { id: 'azure_nsg',       label: 'Azure NSG',         mono: 'AZ',  color: '#0078D4', group: 'cloud',  secondary: 'Azure NSG import' },
   { id: 'gcp_fw',          label: 'GCP Firewall',      mono: 'GCP', color: '#4285F4', group: 'cloud',  secondary: 'GCP Firewall Rules import' },
@@ -213,7 +214,7 @@ export default function ConfigInput({
       {mergeMode && (
         <div className="merge-slot-tabs">
           {configSlots.map((slot, i) => {
-            const vendorLabel = { panos: 'PA', srx: 'SRX', fortigate: 'FG', cisco_asa: 'ASA', checkpoint: 'CP', sonicwall: 'SW', huawei_usg: 'HW' }[slot.sourceVendor] || '';
+            const vendorLabel = { panos: 'PA', srx: 'SRX', fortigate: 'FG', cisco_asa: 'ASA', checkpoint: 'CP', sonicwall: 'SW', huawei_usg: 'HW', opnsense: 'OPN' }[slot.sourceVendor] || '';
             return (
               <div
                 key={slot.id}
@@ -453,6 +454,8 @@ export default function ConfigInput({
                 ? "Paste your Check Point configuration here...\n\nSupported formats:\n\u2022 mgmt_cli JSON (show-access-rulebase)\n\u2022 ShowPolicyPackage JSON export\n\u2022 Optional: Gaia clish after JSON"
                 : selectedVendor === 'sonicwall'
                 ? "Paste your SonicWall configuration here...\n\nSupported formats:\n\u2022 REST API JSON (/api/sonicos/* combined)\n\u2022 CLI text (show current-config)"
+                : selectedVendor === 'opnsense'
+                ? "Paste your OPNsense configuration here...\n\nSupported format:\n\u2022 config.xml backup (unencrypted)"
                 : selectedVendor === 'huawei_usg'
                 ? "Paste your Huawei USG configuration here...\n\nSupported format:\n\u2022 VRP CLI (display current-configuration)"
                 : "Paste your PAN-OS configuration here...\n\nSupported format:\n\u2022 PAN-OS XML configuration"

@@ -38,6 +38,7 @@ function getSourceModelDb(vendor) {
     case 'checkpoint': return CHECKPOINT_SOURCE_MODELS;
     case 'sonicwall': return SONICWALL_SOURCE_MODELS;
     case 'huawei_usg': return HUAWEI_SOURCE_MODELS;
+    case 'opnsense': return {};
     default: return PANOS_MODELS;
   }
 }

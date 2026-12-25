@@ -43,7 +43,7 @@ import {
   planMergedJunosIdentifiers,
 } from '../security/junos-identifiers.js';
 import { canonicalizeJunosSecurityFeatures } from '../security/junos-identifier-catalog.js';
-import { mapInterfaceName } from './srx-interface-names.js';
+import { mapInterfaceName, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateSetOutput } from '../security/junos-output-validation.js';
 import { findPolicyReferenceIssues, findNegationIssues, findUnresolvedServiceGroups } from '../security/policy-reference-integrity.js';
@@ -78,6 +78,7 @@ const ROOT_SYSTEM_SERVICE_LINE = /^set system services (ssh( port \d+)?$|web-man
 export function convertToSrxSetCommands(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
+  interfaceMappings = withDefaultInterfaceMappings(config, interfaceMappings);
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
   }
@@ -1669,6 +1670,7 @@ function emitPolicyBody(commands, policyPath, policyName, ctx) {
 
   const srxAction = mapAction(policy.action);
   commands.push(`set ${policyPath} then ${srxAction}`);
+  if (policy._drop_untranslated && srxAction === 'permit') commands.push(`set ${policyPath} then permit destination-address drop-untranslated`);
 
   if (policy.log_start) commands.push(`set ${policyPath} then log session-init`);
   if (policy.log_end) commands.push(`set ${policyPath} then log session-close`);
@@ -2328,7 +2330,9 @@ function convertNatRules(
       commands.push(...matchLines(rulePath, 'destination-address', rule.match.destination));
       if (rule.match.destinationPort) commands.push(`set ${rulePath} match destination-port ${portText(rule.match.destinationPort)}`);
       if (rule.match.protocol) commands.push(`set ${rulePath} match protocol ${rule.match.protocol}`);
-      if (rule.then) {
+      if (rule.then?.kind === 'off') {
+        commands.push(`set ${rulePath} then destination-nat off`);
+      } else if (rule.then) {
         const { pool } = rule.then;
         commands.push(`set security nat destination pool ${pool.name} address ${pool.prefix}`);
         if (pool.port) commands.push(`set security nat destination pool ${pool.name} address port ${pool.port}`);

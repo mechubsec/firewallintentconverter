@@ -1180,6 +1180,7 @@ function vendorLabel(sourceVendor) {
     case 'checkpoint': return 'Check Point';
     case 'sonicwall': return 'SonicWall';
     case 'huawei_usg': return 'Huawei USG';
+    case 'opnsense': return 'OPNsense';
     case 'greenfield': return 'Greenfield';
     case 'srx_healthcheck': return 'Junos SRX (Best Practice)';
     default: return sourceVendor || 'firewall';

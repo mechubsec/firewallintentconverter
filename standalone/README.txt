@@ -24,6 +24,7 @@ SUPPORTED VENDORS
   - Check Point R80+ (JSON + Gaia CLI)
   - SonicWall SonicOS 7 (JSON / TSR)
   - Huawei USG / VRP (CLI format)
+  - OPNsense (config.xml backup)
   - Juniper SRX (set commands / hierarchical)
 
 FEATURES

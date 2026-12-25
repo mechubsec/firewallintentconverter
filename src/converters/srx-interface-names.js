@@ -1,6 +1,39 @@
 /** Shared vendor-name -> SRX interface derivation, used by the set converter and the LAG member resolver. */
 
 /**
+ * User mappings plus the default SRX ports a parser supplied for its source names
+ * (`metadata.default_interface_mappings`). The user's mappings win, and a default
+ * whose port a user mapping takes moves to the next free one.
+ *
+ * @param {Object} config - intermediate config
+ * @param {Object} [userMappings] - user-defined source -> SRX interface mappings
+ * @returns {Object} effective mappings
+ */
+export function withDefaultInterfaceMappings(config, userMappings = {}) {
+  const defaults = Object.entries(config.metadata?.default_interface_mappings || {})
+    .filter(([source]) => !Object.hasOwn(userMappings, source));
+  const users = Object.entries(userMappings).map(([source, target]) => [source, String(target)]);
+  const taken = new Set(users.map(([, target]) => target.split('.')[0]));
+  const effective = { ...userMappings };
+  const displaced = defaults.filter(([source, port]) => {
+    // Mapping vtnet0.100 to the unit it would get by default does not push vtnet0 away.
+    const isOwnUnit = ([user, target]) => user.startsWith(`${source}.`) && target === port + user.slice(source.length);
+    if (users.some((user) => user[1].split('.')[0] === port && !isOwnUnit(user))) return true;
+    effective[source] = port;
+    taken.add(port);
+    return false;
+  });
+  for (const [source, port] of displaced) {
+    const prefix = String(port).replace(/\d+$/, '');
+    let next = 0;
+    while (taken.has(`${prefix}${next}`)) next += 1;
+    effective[source] = `${prefix}${next}`;
+    taken.add(effective[source]);
+  }
+  return effective;
+}
+
+/**
  * Maps PAN-OS interface naming (ethernet1/1, ethernet1/1.100) to
  * SRX interface naming (ge-0/0/0, ge-0/0/0.100).
  *

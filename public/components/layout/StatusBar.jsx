@@ -50,6 +50,7 @@ export default function StatusBar({ projectSecurityDescriptor }) {
     checkpoint: 'Check Point',
     sonicwall: 'SonicWall',
     huawei_usg: 'Huawei USG',
+  opnsense: 'OPNsense',
   };
   const vendorLabel = VENDOR_NAMES[sourceVendor] || sourceVendor;
 

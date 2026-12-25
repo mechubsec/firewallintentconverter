@@ -4468,6 +4468,60 @@ set static-route 10.0.0.0/8 nexthop gateway address 10.1.1.1 on`,
   },
 
   // =========================================================================
+  // SAMPLE: OPNsense Basic
+  // =========================================================================
+  opnsense_basic: {
+    vendor: 'opnsense',
+    label: 'Basic (port forward)',
+    description: 'OPNsense: config.xml, 3 interfaces, aliases, legacy and new filter rules, port forward, outbound NAT, static route',
+    xml: `<?xml version="1.0"?>
+<opnsense>
+  <system><hostname>fw-example</hostname></system>
+  <interfaces>
+    <wan><enable>1</enable><if>vtnet0</if><descr>WAN</descr><ipaddr>203.0.113.2</ipaddr><subnet>24</subnet></wan>
+    <lan><enable>1</enable><if>vtnet1</if><descr>LAN</descr><ipaddr>192.168.10.1</ipaddr><subnet>24</subnet></lan>
+    <opt1><enable>1</enable><if>vtnet2</if><descr>DMZ</descr><ipaddr>192.168.20.1</ipaddr><subnet>24</subnet></opt1>
+  </interfaces>
+  <staticroutes><route><network>198.51.100.0/24</network><gateway>WAN_GW</gateway></route></staticroutes>
+  <nat>
+    <outbound><mode>automatic</mode></outbound>
+    <rule>
+      <interface>wan</interface><ipprotocol>inet</ipprotocol><protocol>tcp</protocol>
+      <source><any>1</any></source>
+      <destination><network>wanip</network><port>8443</port></destination>
+      <target>web_server</target><local-port>443</local-port><pass>rule</pass>
+      <descr>Publish web server</descr>
+    </rule>
+  </nat>
+  <filter>
+    <rule>
+      <type>pass</type><interface>lan</interface><ipprotocol>inet</ipprotocol>
+      <source><network>lan</network></source><destination><any/></destination>
+      <descr>Allow LAN out</descr>
+    </rule>
+  </filter>
+  <OPNsense>
+    <Firewall>
+      <Alias><aliases>
+        <alias><enabled>1</enabled><name>web_server</name><type>host</type><content>192.168.20.20</content></alias>
+      </aliases></Alias>
+      <Filter><rules>
+        <rule>
+          <enabled>1</enabled><sequence>100</sequence><action>block</action><quick>1</quick>
+          <interface>lan</interface><direction>in</direction><ipprotocol>inet</ipprotocol><protocol>TCP</protocol>
+          <source_net>lan</source_net><destination_net>any</destination_net><destination_port>25</destination_port>
+          <log>1</log><description>Block outbound SMTP</description>
+        </rule>
+      </rules></Filter>
+    </Firewall>
+    <Gateways>
+      <gateway_item><name>WAN_GW</name><interface>wan</interface><gateway>203.0.113.1</gateway><defaultgw>1</defaultgw></gateway_item>
+    </Gateways>
+  </OPNsense>
+</opnsense>`,
+  },
+
+  // =========================================================================
   // SAMPLE: Huawei USG Basic
   // =========================================================================
   huawei_basic: {

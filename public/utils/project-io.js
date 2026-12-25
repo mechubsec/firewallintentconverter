@@ -14,7 +14,7 @@ const RECONVERT_WARNING = 'Generated output from this older project was cleared 
 const VENDOR_NAMES = {
   panos: 'PAN-OS', srx: 'SRX', fortigate: 'FortiGate',
   cisco_asa: 'Cisco-ASA', checkpoint: 'CheckPoint',
-  sonicwall: 'SonicWall', huawei_usg: 'Huawei-USG',
+  sonicwall: 'SonicWall', huawei_usg: 'Huawei-USG', opnsense: 'OPNsense',
   greenfield: 'Greenfield', srx_healthcheck: 'SRX-BestPractice',
 };
 

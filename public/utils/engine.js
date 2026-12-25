@@ -43,6 +43,8 @@ export async function parseConfig(configText) {
     checkpoint: () => import('../../src/parsers/checkpoint-parser.js'),
     sonicwall:  () => import('../../src/parsers/sonicwall-parser.js'),
     huawei_usg: () => import('../../src/parsers/huawei-parser.js'),
+    opnsense:   () => import('../../src/parsers/opnsense-parser.js'),
+    pfsense:    () => import('../../src/parsers/opnsense-parser.js'),
     aws_sg:     () => import('../../src/parsers/aws-sg-parser.js'),
     azure_nsg:  () => import('../../src/parsers/azure-nsg-parser.js'),
     gcp_fw:     () => import('../../src/parsers/gcp-fw-parser.js'),
@@ -55,6 +57,8 @@ export async function parseConfig(configText) {
     checkpoint: 'parseCheckPointConfig',
     sonicwall:  'parseSonicWallConfig',
     huawei_usg: 'parseHuaweiConfig',
+    opnsense:   'parseOpnsenseConfig',
+    pfsense:    'parseOpnsenseConfig',
     aws_sg:     'parseAwsSecurityGroups',
     azure_nsg:  'parseAzureNsg',
     gcp_fw:     'parseGcpFirewallRules',
@@ -173,6 +177,49 @@ const BUILTIN_SKIP = new Set([
 
 /** Structural interface names — hardware-oriented, not topology-revealing. */
 const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopback\d*|ge-\d+\/\d+\/\d+|xe-\d+\/\d+\/\d+|et-\d+\/\d+\/\d+|ae\d+|irb\d*|vlan\d*|st\d+|reth\d+|em\d+|fxp\d+|me\d+|management\d*|ethernet\d*|gigabitethernet\d*|fastethernet\d*|tengigabitethernet\d*|tunnel\d*|bvi\d*|null\d*|any|self)$/i;
+
+/** Elements whose `<rule>` children are named only by their description. */
+const OPNSENSE_RULE_PARENTS = new Set([
+  'opnsense/filter', 'opnsense/nat', 'opnsense/nat/outbound',
+  ...['rules', 'snatrules', 'onetoone'].map((tag) => `opnsense/OPNsense/Firewall/Filter/${tag}`),
+]);
+
+/**
+ * Blanks every `<description>`/`<descr>` except a rule's, which stays readable like a PAN-OS rule name.
+ * A linear indexOf walk, so CDATA and comments cannot cause backtracking.
+ */
+function sanitizeOpnsenseDescriptions(text, onRemoved) {
+  const path = [];
+  const parts = [];
+  let copied = 0;
+  let contentStart = -1;
+  let position = text.indexOf('<');
+  while (position >= 0) {
+    const closer = text.startsWith('<![CDATA[', position) ? ']]>' : text.startsWith('<!--', position) ? '-->' : '>';
+    const end = text.indexOf(closer, position);
+    if (end < 0) break;
+    const next = text.indexOf('<', end + closer.length);
+    const tag = closer === '>' && !'?!'.includes(text[position + 1]) ? text.slice(position + 1, end) : '';
+    if (tag.startsWith('/')) {
+      const name = path.pop();
+      const value = contentStart >= 0 ? text.slice(contentStart, position).trim() : '';
+      if ((name === 'description' || name === 'descr') && value && value !== '(sanitized)') {
+        onRemoved(value);
+        parts.push(text.slice(copied, contentStart), '(sanitized)');
+        copied = position;
+      }
+      contentStart = -1;
+    } else if (tag && !tag.endsWith('/')) {
+      const name = tag.split(/\s/, 1)[0];
+      const isRuleName = path.at(-1) === 'rule' && OPNSENSE_RULE_PARENTS.has(path.slice(0, -1).join('/'));
+      path.push(name);
+      contentStart = (name === 'description' || name === 'descr') && !isRuleName ? end + 1 : -1;
+    }
+    position = next;
+  }
+  parts.push(text.slice(copied));
+  return parts.join('');
+}
 
 /**
  * sanitizeConfig for the page. The exact text a table was made for is used as it is:
@@ -322,8 +369,18 @@ export function sanitizeConfig(configText, otherTables = []) {
     }
   );
 
+  // OPNsense: see sanitizeOpnsenseDescriptions.
+  const isOpnsense = detectVendor(configText).vendor === 'opnsense';
+  if (isOpnsense) {
+    sanitized = sanitizeOpnsenseDescriptions(sanitized, (original) => {
+      counter.description++;
+      replacements.push({ type: 'description', placeholder: '(sanitized)', original });
+    });
+    sanitized = sanitized.replace(/(<domain>)([^<\s]+)(<\/domain>)/g, (match, open, value, close) => `${open}${getOrCreateDomain(value)}${close}`);
+  }
+
   // PAN-OS XML: <description>text</description>
-  sanitized = sanitized.replace(
+  if (!isOpnsense) sanitized = sanitized.replace(
     /(<description>)([^<]+)(<\/description>)/gi,
     (match, open, value, close) => {
       if (value.trim() === '(sanitized)') return match;

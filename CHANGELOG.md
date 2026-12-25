@@ -11,6 +11,40 @@ below covers the cases that are tested, not every SonicOS setting.
 The Check Point importer was built from public documentation and synthetic data
 and is untested against a real export.
 
+### Added
+- OPNsense `config.xml` as a source (interfaces, aliases, services, filter
+  rules, NAT, static routes). Built from OPNsense source and synthetic data;
+  not checked against a real firewall.
+- The sanitizer redacts OPNsense credential elements, including OpenVPN static
+  keys and plugin tokens. It keeps OPNsense rule descriptions, which are the
+  rule names, and removes all other descriptions.
+
+### Fixed
+- XML output was malformed when the address book held a dynamic, geography or
+  wildcard object.
+- `any-ipv4` and `any-ipv6` policy addresses are no longer reported as
+  undefined references.
+- SonicWall: reads the SonicOS API's `ipv4`/`ipv6`-wrapped JSON and the CLI
+  guide's grammar, including block-form objects.
+- SonicWall: route object references, interface-address NAT, prototype-like
+  service names, unreadable entries and duplicate rule names no longer abort
+  conversion.
+- SonicWall: the built-in sample's NAT policies now match its LAN subnet and
+  WAN interface address instead of `0.0.0.0/0`.
+- SonicWall: input with no rules warns, including a `.exp` export; CLI and IPv6
+  route policies that are not converted are reported.
+- Check Point automatic NAT defined only on objects was lost, and automatic hide
+  rows naming the object itself ignored its hide address.
+- Automatic hide NAT on a network or range now exempts traffic inside it.
+- Check Point no-NAT rules became interface NAT.
+- Duplicate Check Point rule names aborted the conversion.
+- Port ranges written as `>1024` or `<1024` and ICMP type/code services aborted
+  the conversion.
+- Self-referencing or very deep inline layers, a null access layer, a network
+  without a mask and a gateway topology named `constructor` crashed the parser.
+- Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
+  placeholder.
+
 ### Security
 - SonicWall access rules are deactivated, with a warning, when they use
   included or excluded users, Geo-IP, country, Botnet, SaaS or IOC filters, a
@@ -108,28 +142,6 @@ and is untested against a real export.
 - The sanitizer no longer renames PAN-OS interface addresses as objects,
   breaks JSON strings that mention "application" or "address", or renames the
   FortiGate keyword `edit`. These dropped addresses or whole rule sets.
-
-### Fixed
-- SonicWall: reads the SonicOS API's `ipv4`/`ipv6`-wrapped JSON and the CLI
-  guide's grammar, including block-form objects.
-- SonicWall: route object references, interface-address NAT, prototype-like
-  service names, unreadable entries and duplicate rule names no longer abort
-  conversion.
-- SonicWall: the built-in sample's NAT policies now match its LAN subnet and
-  WAN interface address instead of `0.0.0.0/0`.
-- SonicWall: input with no rules warns, including a `.exp` export; CLI and IPv6
-  route policies that are not converted are reported.
-- Check Point automatic NAT defined only on objects was lost, and automatic hide
-  rows naming the object itself ignored its hide address.
-- Automatic hide NAT on a network or range now exempts traffic inside it.
-- Check Point no-NAT rules became interface NAT.
-- Duplicate Check Point rule names aborted the conversion.
-- Port ranges written as `>1024` or `<1024` and ICMP type/code services aborted
-  the conversion.
-- Self-referencing or very deep inline layers, a null access layer, a network
-  without a mask and a gateway topology named `constructor` crashed the parser.
-- Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
-  placeholder.
 
 ### Known limitation
 - Object and zone names are still not replaced at every place they are
