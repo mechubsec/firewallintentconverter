@@ -455,7 +455,7 @@ function UnusedObjectsTab({ intermediateConfig }) {
                 <tr key={i}>
                   <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{obj.name}</td>
                   <td>{obj.protocol || '-'}</td>
-                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{obj.port || obj.dst_port || '-'}</td>
+                  <td style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>{obj.port_range || obj.port || '-'}</td>
                 </tr>
               ))}
             </tbody>

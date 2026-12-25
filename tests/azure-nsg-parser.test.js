@@ -42,7 +42,7 @@ describe('Azure NSG parser', () => {
     ] });
     const policy = policyOf(config, 'out');
     expect(policy.src_addresses).toEqual(['addr-192.0.2.10']);
-    expect(config.service_objects[0]).toMatchObject({ protocol: 'tcp', port: '443', source_port: '1024' });
+    expect(config.service_objects[0]).toMatchObject({ protocol: 'tcp', port_range: '443', source_port: '1024' });
   });
 
   it('uses /128 for IPv6 hosts', () => {

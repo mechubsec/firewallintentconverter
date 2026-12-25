@@ -1038,20 +1038,13 @@ function parseApplications(tree, warnings) {
   for (const [name, data] of Object.entries(appNode)) {
     if (name.startsWith('_') || !data || typeof data !== 'object') continue;
 
-    let protocol = '';
-    let port = '';
-
-    if (data.protocol) {
-      protocol = extractStringValue(data.protocol) || Object.keys(data.protocol).filter(k => !k.startsWith('_'))[0] || '';
-    }
-    if (data['destination-port']) {
-      port = extractStringValue(data['destination-port']) || Object.keys(data['destination-port']).filter(k => !k.startsWith('_'))[0] || '';
-    }
+    // parseServiceObjects lists these; two definitions of one name stop the conversion
+    if (data.protocol || data['destination-port']) continue;
 
     apps.push({
       name,
-      protocol,
-      port,
+      protocol: '',
+      port: '',
       description: extractStringValue(data.description) || '',
     });
   }

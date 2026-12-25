@@ -17,7 +17,7 @@ describe('cloud parsers emit schema action values', () => {
     const thenLines = commands.filter(line => / then (permit|deny|reject)$/.test(line));
     expect(thenLines.some(line => line.endsWith(' then permit'))).toBe(true);
     expect(thenLines.some(line => line.endsWith(' then deny'))).toBe(false);
-    expect(commands.some(line => / match application tcp-443$/.test(line))).toBe(true);
+    expect(commands.some(line => / match application junos-https$/.test(line))).toBe(true);
   });
 
   it('Azure NSG allow converts to then permit and deny stays deny', () => {
@@ -39,6 +39,6 @@ describe('cloud parsers emit schema action values', () => {
     const { commands } = convertToSrxSetCommands(intermediateConfig);
     expect(commands).toContain('set security policies global policy allow-https then permit');
     expect(commands).toContain('set security policies global policy deny-https then deny');
-    expect(commands).toContain('set security policies global policy allow-https match application tcp-443');
+    expect(commands).toContain('set security policies global policy allow-https match application junos-https');
   });
 });
