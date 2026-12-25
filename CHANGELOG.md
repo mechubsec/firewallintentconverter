@@ -143,13 +143,25 @@ and is untested against a real export.
   breaks JSON strings that mention "application" or "address", or renames the
   FortiGate keyword `edit`. These dropped addresses or whole rule sets.
 
+- Hiding names no longer changes what a config does. A zone, interface or object
+  name is now replaced at every place it is used, or left readable everywhere, so
+  rules are no longer deactivated and NAT rules, VIP pools, address-set entries,
+  Huawei address objects and ASA `remote-as` lines no longer lost. A zone and an
+  object of the same name share a placeholder, and a name of your own such as
+  `zone-0` is never used for something else.
+
+### Changed
+- More names are hidden than before, but some stay readable that used to be
+  hidden in places: words the syntax also uses, usual zone names (`trust`,
+  `untrust`, `inside`, `outside`, `internet`, `public`, `guest`), hardware
+  interface names, and predefined services. A name kept because one of its uses
+  could not be replaced is listed as "Readable Name" under Sanitized Objects.
+  Names in JSON exports and in OPNsense `config.xml` are not hidden; check these
+  before you share the text.
+
 ### Known limitation
-- Object and zone names are still not replaced at every place they are
-  referenced, so the page can deactivate rules or omit NAT that a direct
-  conversion keeps. Hidden names can also drop Huawei address objects and
-  address-set entries, ASA `neighbor ... remote-as` lines and FortiGate VIP
-  pool addresses. Check for `deactivate` lines and "undefined reference"
-  warnings.
+- Domain names, e-mail addresses and BGP AS numbers are hidden but not restored
+  in the output, so check `dns-name` and AS number lines.
 
 ## [1.4.1] - 2026-11-12
 

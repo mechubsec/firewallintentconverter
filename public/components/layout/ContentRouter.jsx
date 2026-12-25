@@ -51,12 +51,12 @@ const SANITIZE_TYPE_LABELS = {
   certificate: 'Certificate', hostname: 'Hostname', bgp: 'BGP AS',
   device_hostname: 'Device Name', domain: 'Domain', zone: 'Zone', object: 'Object',
   private_ip: 'Private IP', ipv6: 'IPv6', email: 'Email', url: 'URL',
-  description: 'Description', interface: 'Interface',
+  description: 'Description', interface: 'Interface', shown_name: 'Readable Name',
 };
 
 const SHOW_FULL_TYPES = new Set([
   'public_ip', 'private_ip', 'ipv6', 'ip_block', 'ip_supernet', 'zone', 'object', 'interface',
-  'domain', 'device_hostname', 'email', 'url', 'description',
+  'domain', 'device_hostname', 'email', 'url', 'description', 'shown_name',
 ]);
 
 function maskSensitiveValue(entry) {
@@ -221,7 +221,7 @@ export default function ContentRouter({
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             </svg>
             <h2 style={{ margin: 0, fontSize: 16 }}>Sanitized Objects</h2>
-            <span className="nav-badge">{table.length}</span>
+            <span className="nav-badge">{table.filter(entry => entry.type !== 'shown_name').length}</span>
           </div>
 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
