@@ -55,6 +55,10 @@ export function parseCheckPointConfig(configText) {
   const version = extractVersion(configJson);
   const gatewayName = extractGatewayName(configJson);
 
+  // 4a. Automatic NAT set on objects but not listed in the export's NAT rulebase.
+  // Runs first because it adds the translated addresses to uidMap.
+  const autoNatRows = synthesizeAutoNat(configJson, uidMap, warnings);
+
   // 5. Parse objects by type
   const addressObjects = parseAddressObjects(uidMap, warnings);
   const addressGroups = parseAddressGroups(uidMap, warnings);
@@ -65,7 +69,7 @@ export function parseCheckPointConfig(configText) {
   const { policies: securityPolicies, layerCount } = parseRulebase(configJson, uidMap, warnings);
 
   // 7. Parse NAT rulebase
-  const natRules = parseNatRulebase(configJson, uidMap, warnings);
+  const natRules = parseNatRulebase(configJson, uidMap, autoNatRows, warnings);
 
   // 8. Derive zones from gateway topology
   const zones = deriveZones(configJson, uidMap, warnings);
@@ -1288,7 +1292,7 @@ function resolveInstallOn(installOn, uidMap) {
 // NAT Rulebase Parser
 // ---------------------------------------------------------------------------
 
-function parseNatRulebase(configJson, uidMap, warnings) {
+function parseNatRulebase(configJson, uidMap, autoNatRows, warnings) {
   const natRules = [];
   let ruleIndex = 1;
 
@@ -1307,9 +1311,15 @@ function parseNatRulebase(configJson, uidMap, warnings) {
     natRulebases.push(configJson['nat-rules']);
   }
 
-  for (const rulebase of natRulebases) {
+  const flatRulebases = natRulebases.map(flattenNatRulebase);
+  if (autoNatRows.length > 0) {
+    if (flatRulebases.length === 0) flatRulebases.push([]);
+    flatRulebases[0].push(...autoNatRows);
+  }
+  if (configJson['nat-rulebase']) warnPartialExport(configJson['nat-rulebase'], 'nat', warnings);
+
+  for (const flatRules of flatRulebases) {
     const built = [];
-    const flatRules = flattenNatRulebase(rulebase);
     for (const rule of flatRules) {
       const natRule = buildNatRule(rule, uidMap, ruleIndex, warnings);
       if (natRule) {
@@ -1327,6 +1337,74 @@ function parseNatRulebase(configJson, uidMap, warnings) {
   }
 
   return natRules;
+}
+
+/**
+ * Builds NAT rows for objects with automatic NAT (`nat-settings`) that no automatic rule in the
+ * export covers, in Check Point's order: static first, then hide from hosts to networks.
+ * Translated addresses are added to `uidMap` as objects. Unsupported settings are warned about.
+ */
+function synthesizeAutoNat(configJson, uidMap, warnings) {
+  const natRulebase = configJson['nat-rulebase'];
+  const listed = [
+    ...flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase),
+    ...flattenNatRulebase(configJson['nat-rules']),
+  ].filter(row => row['auto-generated'] !== false);
+  const covered = new Set(listed.flatMap(row => (
+    ['original-source', 'original-destination'].map(cell => extractUidString(row[cell]))
+  )));
+
+  const rank = obj => (obj['nat-settings'].method === 'static' ? 0 : ['host', 'address-range', 'network'].indexOf(obj.type) + 1);
+  const natted = [...uidMap.values()]
+    .filter(obj => obj['nat-settings']?.['auto-rule'] === true && !covered.has(obj.uid))
+    .sort((left, right) => rank(left) - rank(right));
+  const takenNames = new Set([...uidMap.values()].map(obj => obj.name));
+
+  const rows = [];
+  for (const obj of natted) {
+    const settings = obj['nat-settings'];
+    const installOn = settings['install-on'] || 'All';
+    const behindGateway = settings.method === 'hide' && settings['hide-behind'] === 'gateway';
+    const address = settings['ipv4-address'];
+    let problem = null;
+    if (installOn !== 'All') problem = `it is installed only on ${installOn}`;
+    else if (!['host', 'network', 'address-range'].includes(obj.type)) problem = `object type ${obj.type} is not supported`;
+    else if (!['hide', 'static'].includes(settings.method)) problem = `method ${settings.method} is not supported`;
+    else if (!behindGateway && !address) problem = 'it has no IPv4 translated address';
+    else if (settings.method === 'static' && obj.type === 'address-range') problem = 'static NAT of an address range is not supported';
+    if (problem) {
+      warnings.push(createWarning('warning', `nat/auto/${obj.name}`,
+        `Automatic NAT on "${obj.name}" not converted — ${problem}`,
+        'Build the NAT rule manually'));
+      continue;
+    }
+
+    let translated = null;
+    if (!behindGateway) {
+      translated = `${obj.uid}#auto-nat`;
+      let name = `${obj.name}-nat`;
+      while (takenNames.has(name)) name += '-nat';
+      takenNames.add(name);
+      uidMap.set(translated, settings.method === 'static' && obj.type === 'network'
+        ? { uid: translated, type: 'network', name, subnet4: address, 'mask-length4': obj['mask-length4'] }
+        : { uid: translated, type: 'host', name, 'ipv4-address': address });
+    }
+    const row = {
+      type: 'nat-rule', name: `auto-${obj.name}`, method: settings.method, comments: `Automatic NAT of ${obj.name}`,
+      'original-source': obj.uid, 'original-destination': 'any', 'original-service': 'any',
+      'translated-source': translated || obj.uid, 'translated-destination': 'any', 'translated-service': 'any',
+      _behindGateway: behindGateway,
+    };
+    rows.push(row);
+    if (settings.method === 'static') {
+      rows.push({
+        ...row, name: `auto-${obj.name}-inbound`,
+        'original-source': 'any', 'original-destination': translated,
+        'translated-source': 'any', 'translated-destination': obj.uid,
+      });
+    }
+  }
+  return rows;
 }
 
 /**
@@ -1707,6 +1785,8 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
       translated_src = { type: 'dynamic-ip-pool', addresses: [transSrc] };
     }
   }
+
+  if (rule._behindGateway) translated_src = { type: 'interface' };
 
   // A static row translates one direction only; resolveDirectionalStaticNat pairs or converts it.
   const isChanged = (translated, original) => translated && translated !== 'any' && translated !== original;

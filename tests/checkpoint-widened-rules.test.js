@@ -154,3 +154,46 @@ describe('Check Point layers', () => {
     expect(messages(result.warnings)).toMatch(/partial export/i);
   });
 });
+
+describe('Check Point automatic NAT without nat-rulebase rows', () => {
+  const host = (settings) => ({ uid: 'srv', type: 'host', name: 'srv', 'ipv4-address': '192.0.2.20', 'nat-settings': { 'auto-rule': true, ...settings } });
+  const lan = (settings) => ({ uid: 'lan', type: 'network', name: 'lan', subnet4: '198.51.100.0', 'mask-length4': 24, 'nat-settings': { 'auto-rule': true, ...settings } });
+  const convert = (extra, rows) => {
+    const result = parse({ rulebase: [], ...(rows ? { 'nat-rulebase': { rulebase: rows } } : {}) }, extra);
+    const zones = [{ name: 'trust', interfaces: [] }, { name: 'untrust', interfaces: [] }];
+    const { commands } = convertToSrxSetCommands({ ...structuredClone(result.intermediateConfig), zones });
+    const { xml } = buildSrxXml({ ...structuredClone(result.intermediateConfig), zones }, {});
+    return { ...result, commands: commands.join('\n'), xml };
+  };
+
+  it('builds a bidirectional static rule', () => {
+    const { intermediateConfig, commands, xml } = convert([host({ method: 'static', 'ipv4-address': '203.0.113.20', 'install-on': 'All' })]);
+    expect(intermediateConfig.nat_rules).toHaveLength(1);
+    expect(commands).toMatch(/match destination-address 203\.0\.113\.20\/32/);
+    expect(commands).toMatch(/static-nat prefix 192\.0\.2\.20\/32/);
+    expect(xml).toContain('<static-nat>');
+  });
+
+  it('builds interface NAT for hide behind the gateway', () => {
+    const { commands } = convert([lan({ method: 'hide', 'hide-behind': 'gateway' })]);
+    expect(commands).toMatch(/match source-address 198\.51\.100\.0\/24/);
+    expect(commands).toMatch(/then source-nat interface/);
+  });
+
+  it('builds pool NAT for hide behind an address', () => {
+    const { commands } = convert([lan({ method: 'hide', 'hide-behind': 'ip-address', 'ipv4-address': '203.0.113.30' })]);
+    expect(commands).toMatch(/source pool \S+ address 203\.0\.113\.30\/32/);
+  });
+
+  it('does not duplicate NAT the rulebase already lists', () => {
+    const row = { type: 'nat-rule', name: 'auto', method: 'hide', 'auto-generated': true, 'original-source': 'lan', 'translated-source': 'web' };
+    const { intermediateConfig } = convert([lan({ method: 'hide', 'hide-behind': 'gateway' })], [row]);
+    expect(intermediateConfig.nat_rules).toHaveLength(1);
+  });
+
+  it('warns instead of converting NAT limited to one gateway', () => {
+    const { intermediateConfig, warnings } = convert([host({ method: 'static', 'ipv4-address': '203.0.113.20', 'install-on': 'gw-branch' })]);
+    expect(intermediateConfig.nat_rules).toHaveLength(0);
+    expect(messages(warnings)).toMatch(/srv.*gw-branch/);
+  });
+});
