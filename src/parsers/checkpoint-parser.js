@@ -22,7 +22,10 @@
  *   3. JSON + Gaia clish text separated by "--- GAIA CLISH ---"
  */
 
-import { createWarning, safeJsonParse, detectIpVersion, buildStaticNatFields } from './parser-utils.js';
+import {
+  createWarning, safeJsonParse, detectIpVersion, buildStaticNatFields,
+  isPredefEquivalent, mapAppToJunos, JUNOS_PREDEFINED_APPS, WELL_KNOWN_PORTS,
+} from './parser-utils.js';
 
 // ---------------------------------------------------------------------------
 // Main Parser Entry Point
@@ -51,9 +54,18 @@ export function parseCheckPointConfig(configText) {
   // 3. Build UID → object map from objects-dictionary arrays
   const uidMap = buildUidMap(configJson, warnings);
 
+  renameMisleadingServices(uidMap, warnings);
+  for (const obj of uidMap.values()) {
+    if (obj?.comments) obj.comments = singleLine(obj.comments);
+  }
+
   // 4. Extract version and gateway info
   const version = extractVersion(configJson);
   const gatewayName = extractGatewayName(configJson);
+
+  // 4a. Automatic NAT set on objects but not listed in the export's NAT rulebase.
+  // Runs first because it adds the translated addresses to uidMap.
+  const autoNatRows = synthesizeAutoNat(configJson, uidMap, warnings);
 
   // 5. Parse objects by type
   const addressObjects = parseAddressObjects(uidMap, warnings);
@@ -65,10 +77,10 @@ export function parseCheckPointConfig(configText) {
   const { policies: securityPolicies, layerCount } = parseRulebase(configJson, uidMap, warnings);
 
   // 7. Parse NAT rulebase
-  const natRules = parseNatRulebase(configJson, uidMap, warnings);
+  const natRules = parseNatRulebase(configJson, uidMap, autoNatRows, warnings);
 
   // 8. Derive zones from gateway topology
-  const zones = deriveZones(configJson, uidMap, warnings);
+  const zones = deriveZones(configJson, uidMap, natRules.length > 0, warnings);
 
   // 9. Parse Gaia clish text for interfaces and static routes
   const { interfaces: gaiaInterfaces, staticRoutes: gaiaRoutes } = parseGaiaClish(gaiaText, warnings);
@@ -155,6 +167,32 @@ export function parseCheckPointConfig(configText) {
     warnings,
     parseStats: intermediateConfig.metadata,
   };
+}
+
+
+/** Check Point comments may span lines, which the Junos serializer rejects. */
+function singleLine(text) {
+  return String(text ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ');
+}
+
+/** Renames repeated names to `name-2`, `name-3`, … skipping names another rule already has. */
+function makeNamesUnique(rules, element, warnings) {
+  const taken = new Set(rules.map(rule => rule.name));
+  const nextSuffix = new Map();
+  for (const rule of rules) {
+    const { name } = rule;
+    if (!nextSuffix.has(name)) {
+      nextSuffix.set(name, 2);
+      continue;
+    }
+    let suffix = nextSuffix.get(name);
+    while (taken.has(`${name}-${suffix}`)) suffix++;
+    nextSuffix.set(name, suffix + 1);
+    rule.name = `${name}-${suffix}`;
+    taken.add(rule.name);
+    warnings.push(createWarning('info', `${element}/${rule.name}`,
+      `Duplicate name "${name}" — renamed to "${rule.name}"`, 'Rename the rules if you need other names'));
+  }
 }
 
 
@@ -281,7 +319,7 @@ function buildUidMap(configJson, warnings) {
   // May be nested in access-layers or other sub-structures
   if (Array.isArray(configJson['access-layers'])) {
     for (const layer of configJson['access-layers']) {
-      if (Array.isArray(layer['objects-dictionary'])) {
+      if (Array.isArray(layer?.['objects-dictionary'])) {
         dictionaries.push(layer['objects-dictionary']);
       }
     }
@@ -574,8 +612,8 @@ function extractVersion(configJson) {
   // Check in gateways
   if (Array.isArray(configJson['gateways'])) {
     for (const gw of configJson['gateways']) {
-      if (gw['version']) return gw['version'];
-      if (gw['os-name']) return gw['os-name'];
+      if (gw?.version) return gw.version;
+      if (gw?.['os-name']) return gw['os-name'];
     }
   }
   return '';
@@ -584,7 +622,7 @@ function extractVersion(configJson) {
 function extractGatewayName(configJson) {
   if (configJson['name']) return configJson['name'];
   if (Array.isArray(configJson['gateways']) && configJson['gateways'].length > 0) {
-    return configJson['gateways'][0].name || '';
+    return configJson['gateways'][0]?.name || '';
   }
   if (configJson['gateway'] && configJson['gateway'].name) {
     return configJson['gateway'].name;
@@ -596,6 +634,22 @@ function extractGatewayName(configJson) {
 // ---------------------------------------------------------------------------
 // Address Object Parser
 // ---------------------------------------------------------------------------
+
+/** The address of a host, network or range object, or '' when the export does not give one. */
+function addressValue(obj) {
+  if (obj.type === 'host') {
+    const ip = obj['ipv4-address'] || obj['ipv6-address'] || '';
+    return !ip || ip.includes(':') ? ip : `${ip}/32`;
+  }
+  if (obj.type === 'network') {
+    const subnet = obj['subnet4'] || obj['subnet6'] || '';
+    const maskLength = obj['mask-length4'] ?? obj['mask-length6'] ?? obj['mask-length'] ?? '';
+    return subnet && maskLength !== '' ? `${subnet}/${maskLength}` : '';
+  }
+  const first = obj['ipv4-address-first'] || obj['ipv6-address-first'] || '';
+  const last = obj['ipv4-address-last'] || obj['ipv6-address-last'] || '';
+  return first && last ? `${first}-${last}` : '';
+}
 
 function parseAddressObjects(uidMap, warnings) {
   const addressObjects = [];
@@ -609,35 +663,13 @@ function parseAddressObjects(uidMap, warnings) {
     if (obj._special === 'any') continue;
     if (!name || name === 'Any' || name === 'All_Internet') continue;
 
-    if (type === 'host') {
-      const ip = obj['ipv4-address'] || obj['ipv6-address'] || '';
-      if (!ip) continue;
+    if (type === 'host' || type === 'network' || type === 'address-range') {
+      const value = addressValue(obj);
+      if (!value) continue;
       addressObjects.push({
         name,
-        type: 'host',
-        value: ip.includes(':') ? ip : `${ip}/32`,
-        description: obj.comments || '',
-        tags: obj.tags ? resolveTagNames(obj.tags, uidMap) : [],
-      });
-    } else if (type === 'network') {
-      const subnet = obj['subnet4'] || obj['subnet6'] || '';
-      const maskLen = obj['mask-length4'] ?? obj['mask-length6'] ?? obj['mask-length'] ?? '';
-      if (!subnet) continue;
-      addressObjects.push({
-        name,
-        type: 'subnet',
-        value: `${subnet}/${maskLen}`,
-        description: obj.comments || '',
-        tags: obj.tags ? resolveTagNames(obj.tags, uidMap) : [],
-      });
-    } else if (type === 'address-range') {
-      const first = obj['ipv4-address-first'] || obj['ipv6-address-first'] || '';
-      const last = obj['ipv4-address-last'] || obj['ipv6-address-last'] || '';
-      if (!first || !last) continue;
-      addressObjects.push({
-        name,
-        type: 'range',
-        value: `${first}-${last}`,
+        type: { host: 'host', network: 'subnet', 'address-range': 'range' }[type],
+        value,
         description: obj.comments || '',
         tags: obj.tags ? resolveTagNames(obj.tags, uidMap) : [],
       });
@@ -713,6 +745,8 @@ function parseAddressGroups(uidMap, warnings) {
       const firstMemberUid = obj.members[0];
       const firstMember = resolveUid(firstMemberUid, uidMap);
       if (firstMember && isServiceType(firstMember.type)) continue;
+      // An empty address set cannot be written; rules using the group are deactivated
+      if (members.length === 0) continue;
 
       addressGroups.push({
         name,
@@ -775,81 +809,95 @@ function parseServiceObjects(uidMap, warnings) {
   const serviceObjects = [];
 
   for (const [_uid, obj] of uidMap) {
-    if (!obj || !obj.type) continue;
-    const type = obj.type;
+    if (!obj || !obj.type?.startsWith('service-') || obj.type === 'service-group') continue;
     const name = obj.name || '';
 
     // Skip special/any
     if (obj._special === 'any') continue;
     if (!name || name === 'Any') continue;
 
-    if (type === 'service-tcp') {
-      serviceObjects.push({
-        name,
-        protocol: 'tcp',
-        port_range: normalizePort(obj.port),
-        source_port: normalizePort(obj['source-port']) || '',
-        description: obj.comments || '',
-      });
-    } else if (type === 'service-udp') {
-      serviceObjects.push({
-        name,
-        protocol: 'udp',
-        port_range: normalizePort(obj.port),
-        source_port: normalizePort(obj['source-port']) || '',
-        description: obj.comments || '',
-      });
-    } else if (type === 'service-icmp' || type === 'service-icmp6') {
-      const proto = type === 'service-icmp' ? 'icmp' : 'icmp6';
-      const icmpType = obj['icmp-type'] !== undefined ? String(obj['icmp-type']) : '';
-      const icmpCode = obj['icmp-code'] !== undefined ? String(obj['icmp-code']) : '';
-      let portRange = 'any';
-      if (icmpType) {
-        portRange = icmpCode ? `${icmpType}/${icmpCode}` : icmpType;
-      }
-      serviceObjects.push({
-        name,
-        protocol: proto,
-        port_range: portRange,
-        source_port: '',
-        description: obj.comments || '',
-      });
-    } else if (type === 'service-other') {
-      // Map IP protocol number
-      const ipProto = obj['ip-protocol'] !== undefined ? String(obj['ip-protocol']) : '';
-      const protoName = mapIpProtocolNumber(ipProto);
-      serviceObjects.push({
-        name,
-        protocol: protoName,
-        port_range: 'any',
-        source_port: '',
-        description: obj.comments || '',
-      });
-    }
+    // Objects that cannot be matched exactly are left out; rules using them are deactivated
+    const { problem, ...service } = describeService(obj);
+    if (problem) continue;
+    serviceObjects.push({ name, source_port: '', ...service, description: obj.comments || '' });
   }
 
   return serviceObjects;
 }
 
 /**
- * Normalizes a Check Point port field.
- * Can be a string like "80", "8000-8100", ">1024", or a number.
- * Returns the string as-is (pass-through) or "any" for empty/missing.
+ * Normalizes a Check Point port ("80", "8000-8100", ">1024", "<1024") to a Junos port or range,
+ * or null when it is missing or not one of those forms.
  */
 function normalizePort(port) {
-  if (port === undefined || port === null || port === '') return 'any';
-  return String(port);
+  const match = String(port ?? '').trim().match(/^([<>]?)(\d{1,5})(?:-(\d{1,5}))?$/);
+  if (!match || (match[1] && match[3])) return null;
+  const [, operator, first, last] = match;
+  let low = Number(first);
+  let high = Number(last ?? first);
+  if (operator === '>') [low, high] = [low + 1, 65535];
+  if (operator === '<') [low, high] = [1, high - 1];
+  if (low < 1 || high > 65535 || low > high) return null;
+  return low === high ? String(low) : `${low}-${high}`;
+}
+
+/** Returns the service fields that match a Check Point service object exactly, or `{ problem }`. */
+function describeService(obj) {
+  const type = obj.type || '';
+  const has = value => value !== undefined && value !== null && value !== '';
+  if (type === 'service-tcp' || type === 'service-udp') {
+    const protocol = type.slice('service-'.length);
+    const port = normalizePort(obj.port);
+    if (!port) return { problem: has(obj.port) ? `port "${obj.port}"` : 'no port' };
+    if (obj['match-by-protocol-signature'] === true) return { problem: 'protocol signature match' };
+    if (!has(obj['source-port'])) return { protocol, port_range: port };
+    const sourcePort = normalizePort(obj['source-port']);
+    if (!sourcePort) return { problem: `source port "${obj['source-port']}"` };
+    // The converter would replace the object with the predefined application and lose the source port
+    if (isPredefEquivalent(obj.name, protocol, port)) return { problem: `source port ${sourcePort}` };
+    return { protocol, port_range: port, source_port: sourcePort };
+  }
+  if (type === 'service-icmp' || type === 'service-icmp6') {
+    const fields = {};
+    if (has(obj['icmp-type'])) fields.icmp_type = String(obj['icmp-type']);
+    if (has(obj['icmp-code'])) fields.icmp_code = String(obj['icmp-code']);
+    // Junos ICMPv6 uses icmp6-type/icmp6-code, which the converter does not write
+    if (type === 'service-icmp6' && Object.keys(fields).length > 0) return { problem: 'ICMPv6 type or code' };
+    return { protocol: type.slice('service-'.length), port_range: '', ...fields };
+  }
+  if (type === 'service-other') {
+    if (has(obj.match)) return { problem: 'match expression' };
+    const number = Number(obj['ip-protocol']);
+    if (!has(obj['ip-protocol']) || !Number.isInteger(number) || number < 0 || number > 255) {
+      return { problem: 'no IP protocol number' };
+    }
+    if (number === 6 || number === 17) return { protocol: number === 6 ? 'tcp' : 'udp', port_range: '1-65535' };
+    if (number === 1) return { protocol: 'icmp', port_range: '' };
+    return { protocol: 'ip', protocol_number: String(number), port_range: '' };
+  }
+  return { problem: `type ${type || 'unknown'}` };
 }
 
 /**
- * Maps an IP protocol number to a name.
+ * Renames service objects whose name alone would make the converter use a predefined Junos
+ * application with another protocol or port: the object's own definition must win.
  */
-function mapIpProtocolNumber(protoNum) {
-  const map = {
-    '1': 'icmp', '6': 'tcp', '17': 'udp', '47': 'gre',
-    '50': 'esp', '51': 'ah', '89': 'ospf', '132': 'sctp',
-  };
-  return map[String(protoNum)] || `ip-proto-${protoNum}`;
+function renameMisleadingServices(uidMap, warnings) {
+  const taken = new Set([...uidMap.values()].map(obj => obj?.name));
+  for (const obj of uidMap.values()) {
+    if (!obj?.name || !obj.type?.startsWith('service-') || obj.type === 'service-group') continue;
+    const predefined = mapAppToJunos(obj.name);
+    if (!JUNOS_PREDEFINED_APPS.has(predefined)) continue;
+    const { problem, protocol, port_range: port } = describeService(obj);
+    if (problem || WELL_KNOWN_PORTS[`${protocol}/${port}`] === predefined) continue;
+    let name = `cp-${obj.name}`;
+    while (taken.has(name) || JUNOS_PREDEFINED_APPS.has(mapAppToJunos(name))) name = `cp-${name}`;
+    taken.add(name);
+    warnings.push(createWarning('info', `service/${name}`,
+      `Service "${obj.name}" is not the predefined ${predefined} — renamed to "${name}"`,
+      'Keep the custom application definition'));
+    obj.name = name;
+  }
 }
 
 
@@ -925,36 +973,62 @@ function parseRulebase(configJson, uidMap, warnings) {
 
   // Format 1: top-level "rulebase" array
   if (Array.isArray(configJson['rulebase'])) {
-    rulebases.push({ rules: configJson['rulebase'], layerName: 'default' });
-    layerCount++;
+    rulebases.push({ source: configJson, layerName: 'default' });
   }
 
-  // Format 2: nested in "access-layers"
-  if (Array.isArray(configJson['access-layers'])) {
-    for (const layer of configJson['access-layers']) {
-      if (Array.isArray(layer['rulebase'])) {
-        const layerName = layer.name || layer.uid || `layer-${layerCount + 1}`;
-        rulebases.push({ rules: layer['rulebase'], layerName });
-        layerCount++;
-      }
+  // Format 2: nested in "access-layers". A layer that a rule names as its inline layer is
+  // evaluated only under that rule, not as an ordered layer of its own.
+  const accessLayers = (Array.isArray(configJson['access-layers']) ? configJson['access-layers'] : [])
+    .filter(layer => Array.isArray(layer?.rulebase));
+  const inlineRefs = new Set();
+  const collectInlineRefs = (rules) => {
+    for (const item of rules) {
+      if (item?.['inline-layer']) inlineRefs.add(extractUidString(item['inline-layer']));
+      if (Array.isArray(item?.rulebase)) collectInlineRefs(item.rulebase);
+    }
+  };
+  for (const { rulebase } of [configJson, ...accessLayers]) {
+    if (Array.isArray(rulebase)) collectInlineRefs(rulebase);
+  }
+  const isInline = layer => inlineRefs.has(layer.uid) || inlineRefs.has(layer.name);
+  // If every layer is referenced there is no entry point; keep them all rather than drop rules
+  const ordered = accessLayers.filter(layer => !isInline(layer));
+  for (const layer of ordered.length > 0 || rulebases.length > 0 ? ordered : accessLayers) {
+    rulebases.push({ source: layer, layerName: layer.name || layer.uid || `layer-${rulebases.length + 1}` });
+  }
+  layerCount = rulebases.length;
+
+  const context = {
+    uidMap,
+    warnings,
+    layers: new Map(accessLayers.flatMap(layer => [[layer.uid, layer], [layer.name, layer]])),
+    expanded: 0,
+  };
+
+  // Process each rulebase
+  const emitted = [];
+  for (const { source, layerName } of rulebases) {
+    warnPartialExport(source, `rulebase/${layerName}`, warnings);
+    const flatRules = flattenRulebase(source.rulebase, context, layerName, '', new Set());
+    const allowLimits = [];
+    if (rulebases.length > 1) allowLimits.push('the other ordered layers must also accept the traffic');
+    if (Number(source.from) > 1) allowLimits.push('earlier rules are missing from this partial export');
+    for (const rule of flatRules) {
+      rule._allowLimits = [...(rule._allowLimits || []), ...allowLimits];
+      emitted.push({ rule, layerName });
     }
   }
 
-  // Format: top-level may be the rulebase response directly
-  if (rulebases.length === 0 && configJson['total'] !== undefined && Array.isArray(configJson['rulebase'])) {
-    rulebases.push({ rules: configJson['rulebase'], layerName: 'default' });
-    layerCount = 1;
-  }
+  // Junos needs distinct names and Check Point does not; rename before any warning names a rule
+  const named = emitted.filter(({ rule }) => !rule._inlineExpanded).map(({ rule }) => rule);
+  named.forEach((rule, position) => { rule.name ||= `Rule-${position + 1}`; });
+  makeNamesUnique(named, 'rule', warnings);
 
-  // Process each rulebase
-  for (const { rules, layerName } of rulebases) {
-    const flatRules = flattenRulebase(rules, uidMap, layerName, '', warnings);
-    for (const rule of flatRules) {
-      const policy = buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings);
-      if (policy) {
-        policies.push(policy);
-        ruleIndex++;
-      }
+  for (const { rule, layerName } of emitted) {
+    const policy = buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings);
+    if (policy) {
+      policies.push(policy);
+      ruleIndex++;
     }
   }
 
@@ -967,13 +1041,26 @@ function parseRulebase(configJson, uidMap, warnings) {
   return { policies, layerCount: layerCount || 1 };
 }
 
+/** Warns when a paged reply does not carry the whole rulebase. */
+function warnPartialExport(source, element, warnings) {
+  const { from, to, total } = source;
+  if (!(Number(from) > 1 || Number(to) < Number(total))) return;
+  warnings.push(createWarning('warning', element,
+    `Partial export: rules ${from} to ${to} of ${total} — the rest are not converted`,
+    'Export every page (limit/offset) and convert the complete rulebase'));
+}
+
+// Far above real policies; stops layers that reference each other repeatedly from exploding
+const MAX_INLINE_RULES = 20000;
+const MAX_INLINE_DEPTH = 100;
+
 /**
  * Recursively flattens a rulebase, expanding access-section containers
- * and inline-layer references.
+ * and inline-layer references. `openLayers` holds the layers being expanded, to stop cycles.
  *
  * @returns {Object[]} - Flat array of access-rule objects
  */
-function flattenRulebase(rules, uidMap, layerName, sectionName, warnings) {
+function flattenRulebase(rules, context, layerName, sectionName, openLayers) {
   const flat = [];
 
   for (const item of rules) {
@@ -984,32 +1071,28 @@ function flattenRulebase(rules, uidMap, layerName, sectionName, warnings) {
       // Section container — recurse into nested rulebase
       const nestedName = item.name || sectionName;
       if (Array.isArray(item.rulebase)) {
-        const nested = flattenRulebase(item.rulebase, uidMap, layerName, nestedName, warnings);
+        const nested = flattenRulebase(item.rulebase, context, layerName, nestedName, openLayers);
         flat.push(...nested);
       }
     } else if (type === 'access-rule') {
-      // Attach section name for metadata
-      item._sectionName = sectionName;
-      item._layerName = layerName;
-      flat.push(item);
+      // Attach section name for metadata (a copy: a shared layer is expanded once per parent)
+      const rule = { ...item, _sectionName: sectionName, _layerName: layerName };
+      // A cell is normally a list; read a bare entry as that one entry, never as "any"
+      for (const cell of ['source', 'destination', 'service', 'install-on', 'vpn', 'content', 'time']) {
+        if (rule[cell] !== undefined && !Array.isArray(rule[cell])) rule[cell] = [rule[cell]];
+      }
+      flat.push(rule);
 
       // Check for inline-layer and recurse if found
-      if (item['inline-layer']) {
-        const inlineLayerRef = item['inline-layer'];
-        const inlineObj = resolveUid(inlineLayerRef, uidMap);
-        if (inlineObj && Array.isArray(inlineObj.rulebase)) {
-          const inlineFlat = flattenRulebase(inlineObj.rulebase, uidMap, inlineObj.name || layerName, sectionName, warnings);
-          for (const child of inlineFlat) child._inlineParents = [...(child._inlineParents || []), item];
-          flat.push(...inlineFlat);
-          item._inlineExpanded = true;
-        }
+      if (rule['inline-layer']) {
+        flat.push(...expandInlineLayer(rule, context, layerName, sectionName, openLayers));
       }
     } else if (type === 'place-holder') {
       // Skip placeholder rules
     } else {
       // Unknown type — might be a section or rule variant
       if (Array.isArray(item.rulebase)) {
-        const nested = flattenRulebase(item.rulebase, uidMap, layerName, item.name || sectionName, warnings);
+        const nested = flattenRulebase(item.rulebase, context, layerName, item.name || sectionName, openLayers);
         flat.push(...nested);
       }
     }
@@ -1019,11 +1102,139 @@ function flattenRulebase(rules, uidMap, layerName, sectionName, warnings) {
 }
 
 /**
+ * Returns the rules of a parent rule's inline layer, followed by the layer's implicit cleanup
+ * (drop), which would otherwise be lost and let later rules accept that traffic. Marks the
+ * parent as expanded. Returns [] when the layer is unknown or already being expanded.
+ */
+function expandInlineLayer(parent, context, layerName, sectionName, openLayers) {
+  const ref = parent['inline-layer'];
+  const fromDictionary = resolveUid(ref, context.uidMap);
+  const layer = Array.isArray(fromDictionary?.rulebase)
+    ? fromDictionary
+    : context.layers.get(extractUidString(ref));
+  if (!layer || openLayers.has(layer)) return [];
+  if (openLayers.size >= MAX_INLINE_DEPTH) {
+    throw new Error(`Invalid Check Point configuration: inline layers nest deeper than ${MAX_INLINE_DEPTH}`);
+  }
+
+  warnPartialExport(layer, `rulebase/${layer.name || layerName}`, context.warnings);
+  openLayers.add(layer);
+  const children = flattenRulebase(layer.rulebase, context, layer.name || layerName, sectionName, openLayers);
+  openLayers.delete(layer);
+  context.expanded += children.length;
+  if (context.expanded > MAX_INLINE_RULES) {
+    throw new Error(`Invalid Check Point configuration: inline layers expand past ${MAX_INLINE_RULES} rules`);
+  }
+  if (Number(layer.from) > 1) {
+    for (const child of children) child._allowLimits = ['earlier rules are missing from this partial export'];
+  }
+
+  const last = layer.rulebase.flatMap(entry => entry?.rulebase || [entry]).at(-1);
+  const endsInCatchAll = last?.type === 'access-rule' && last.enabled !== false && !last['inline-layer']
+    && ['source', 'destination', 'service'].every(cell => [last[cell] || []].flat().every(entry => isUnrestricted(entry, context.uidMap)))
+    && unexpressedConditions(last, context.uidMap).length === 0
+    // An allow of a partial export is deactivated, so it does not end the layer
+    && !(Number(layer.from) > 1 && resolveAction(last.action, context.uidMap) === 'allow');
+  if (layer['implicit-cleanup-action'] === 'accept') {
+    if (!endsInCatchAll) {
+      context.warnings.push(createWarning('warning', `rule/${parent.name || 'Rule'}/inline-layer`,
+        `Rule "${parent.name || 'Rule'}": inline layer "${layer.name || layerName}" accepts unmatched traffic (implicit-cleanup-action accept). `
+          + 'No rule is emitted for it, so later rules or the default deny apply to that traffic',
+        'Add a permit for the rest of the parent match if you need it'));
+    }
+  } else if (!endsInCatchAll) {
+    const { 'inline-layer': _ref, comments: _comments, track: _track, ...match } = parent;
+    children.push({ ...match, name: `${parent.name || 'Rule'} cleanup`, action: 'Drop', comments: 'Implicit cleanup of the inline layer' });
+  }
+
+  for (const child of children) child._inlineParents = [...(child._inlineParents || []), parent];
+  parent._inlineExpanded = true;
+  return children;
+}
+
+const CONVERTED_ADDRESS_TYPES = new Set(['host', 'network', 'address-range', 'dns-domain', 'group']);
+
+/** True when a rule cell entry is the built-in "Any" (or, for install-on, "Policy Targets"). */
+function isUnrestricted(ref, uidMap) {
+  const obj = resolveUid(ref, uidMap) || (typeof ref === 'object' ? ref : null);
+  const name = obj?.name || extractUidString(ref);
+  return name === 'Any' || name === 'any' || name === 'Policy Targets' || obj?.type === 'CpmiAnyObject';
+}
+
+/**
+ * Says why objects in a source, destination or service cell cannot be matched exactly,
+ * looking through groups (iteratively, so long group chains cannot overflow the stack).
+ * `seen` stops group cycles.
+ */
+function unexpressedObjects(refs, uidMap, isService, seen) {
+  const reasons = [];
+  const pending = [refs].flat().reverse();
+  while (pending.length > 0) {
+    const ref = pending.pop();
+    if (isUnrestricted(ref, uidMap)) continue;
+    const obj = resolveUid(ref, uidMap);
+    if (!obj) {
+      reasons.push(`unresolved object "${extractUidString(ref)}"`);
+      continue;
+    }
+    if (seen.has(obj)) continue;
+    seen.add(obj);
+    if (!obj.name) reasons.push(`unnamed object "${extractUidString(ref)}"`);
+    const isGroup = Array.isArray(obj.members) || obj.type === 'group' || obj.type === 'service-group';
+    if (obj.type === 'group-with-exclusion') reasons.push(`group with exclusion "${obj.name}"`);
+    else if (obj.name === 'All_Internet' || obj.name === 'Internet') reasons.push(`"${obj.name}" (depends on gateway topology)`);
+    else if (isGroup && !(obj.members?.length > 0)) reasons.push(`empty group "${obj.name}"`);
+    else if (isGroup) {
+      for (let i = obj.members.length - 1; i >= 0; i--) pending.push(obj.members[i]);
+    } else if (isService) {
+      const { problem } = describeService(obj);
+      if (problem) reasons.push(`service "${obj.name}" (${problem})`);
+    } else if (obj.type !== 'access-role' && !CONVERTED_ADDRESS_TYPES.has(obj.type)) {
+      // Access roles are reported separately
+      reasons.push(`object "${obj.name}" of type ${obj.type || 'unknown'}`);
+    } else if (['host', 'network', 'address-range'].includes(obj.type) && !addressValue(obj)) {
+      reasons.push(`object "${obj.name}" has no address`);
+    }
+  }
+  return reasons;
+}
+
+/**
+ * Lists the conditions of a rule that the converted policy would not enforce, so that
+ * emitting it active would make it match more than the source rule does.
+ */
+function unexpressedConditions(rule, uidMap) {
+  const reasons = [];
+  for (const [cell, label] of [['vpn', 'VPN community'], ['content', 'content'], ['time', 'time object'], ['install-on', 'install-on']]) {
+    const restricted = [rule[cell] || []].flat().filter(ref => !isUnrestricted(ref, uidMap));
+    if (restricted.length === 0) continue;
+    const names = restricted.map(ref => resolveUid(ref, uidMap)?.name || extractUidString(ref) || 'unknown');
+    reasons.push(`${label} ${names.join(', ')}`);
+  }
+  if (rule['service-negate'] === true) reasons.push('negated service');
+  for (const cell of ['source', 'destination', 'service']) {
+    if (Array.isArray(rule[cell]) && rule[cell].length === 0) reasons.push(`empty ${cell} cell`);
+  }
+  const identityRefs = [rule.source || [], rule.destination || []].flat();
+  if (identityRefs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
+  for (const cell of ['source', 'destination']) {
+    if (rule[`${cell}-negate`] === true && (rule[cell] || ['any']).some(ref => isUnrestricted(ref, uidMap))) {
+      reasons.push(`negated Any ${cell}`);
+    }
+  }
+  const seen = new Set();
+  for (const [cell, isService] of [['source', false], ['destination', false], ['service', true]]) {
+    reasons.push(...unexpressedObjects(rule[cell] || [], uidMap, isService, seen));
+  }
+  return reasons;
+}
+
+/**
  * ANDs the match of every enclosing inline-layer parent into a child rule's
  * src/dst/service. 'any' intersected with X is X; two different specific
  * lists, or any negation, cannot be represented, so the child fails closed.
  */
-function intersectInlineParents(rule, uidMap, warnings, ruleName, src, dst, svc) {
+function intersectInlineParents(rule, uidMap, warnings, src, dst, svc) {
   const match = { src, dst, svc, failed: false };
   const intersect = (childList, parentList) => {
     if (parentList.length === 1 && parentList[0] === 'any') return childList;
@@ -1041,11 +1252,6 @@ function intersectInlineParents(rule, uidMap, warnings, ruleName, src, dst, svc)
     match.dst = intersect(match.dst, resolveUidArray(parent.destination, uidMap, warnings, `rule/${parentName}/destination`));
     match.svc = intersect(match.svc, resolveServiceArray(parent.service, uidMap, warnings));
   }
-  if (match.failed) {
-    warnings.push(createWarning('warning', `rule/${ruleName}/inline-layer`,
-      `Rule "${ruleName}" is in an inline layer whose parent match cannot be combined with the rule match; rule deactivated`,
-      'Merge the inline layer parent conditions into this rule manually'));
-  }
   return match;
 }
 
@@ -1059,7 +1265,7 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
   const ruleName = rule.name || `Rule-${ruleIndex}`;
   const ruleNumber = rule['rule-number'] || rule['position'] || ruleIndex;
   const enabled = rule.enabled !== false; // default to enabled
-  const comments = rule.comments || rule.comment || '';
+  const comments = singleLine(rule.comments || rule.comment || '');
   const sectionName = rule._sectionName || '';
 
   // Separate identity references (access-role) from address objects in source
@@ -1093,8 +1299,8 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
   const serviceNames = resolveServiceArray(rule.service, uidMap, warnings);
 
   // Resolve action; an unknown action fails closed. A parent of an inline layer is not
-  // emitted: its match is ANDed into the children, and traffic matching no child hits
-  // the layer's implicit cleanup (drop).
+  // emitted: its match is ANDed into the children, and expandInlineLayer adds the
+  // layer's implicit cleanup.
   if (rule._inlineExpanded) return null;
   let action = resolveAction(rule.action, uidMap);
   if (!action) {
@@ -1103,7 +1309,21 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
       `Rule "${ruleName}" has an unresolved or unsupported action; converted as deny`,
       'Review the rule and set the intended action manually'));
   }
-  const parentMatch = intersectInlineParents(rule, uidMap, warnings, ruleName, srcAddrs, dstAddrs, serviceNames);
+  const parentMatch = intersectInlineParents(rule, uidMap, warnings, srcAddrs, dstAddrs, serviceNames);
+
+  const unexpressed = [rule, ...(rule._inlineParents || [])].flatMap(each => unexpressedConditions(each, uidMap));
+  if (parentMatch.failed) unexpressed.push('inline layer parent match that cannot be combined with the rule match');
+  if (action === 'allow') unexpressed.push(...(rule._allowLimits || []));
+  // An "Inner Layer" parent that was not expanded would otherwise permit its whole match
+  if (rule['inline-layer'] || resolveUid(rule.action, uidMap)?.name === 'Inner Layer') {
+    unexpressed.push('inline layer that is missing from the export or refers to itself');
+  }
+  if (unexpressed.length > 0) {
+    const laterAllow = action === 'deny' ? '. It is a deny: a later allow rule could now pass that traffic' : '';
+    warnings.push(createWarning('warning', `rule/${ruleName}/unexpressed`,
+      `Rule "${ruleName}" deactivated — cannot express: ${[...new Set(unexpressed)].join('; ')}${laterAllow}`,
+      'Rewrite the condition by hand, or check the rule order, before enabling this policy'));
+  }
 
   // Resolve track/log
   const logEnabled = resolveTrack(rule.track, uidMap);
@@ -1137,7 +1357,7 @@ function buildPolicyFromRule(rule, uidMap, ruleIndex, layerName, warnings) {
     security_profiles: {},
     description: comments,
     tags: [],
-    disabled: !enabled || parentMatch.failed,
+    disabled: !enabled || unexpressed.length > 0,
     schedule: '',
     source_users: srcIdentities,
     _rule_index: ruleIndex,
@@ -1171,7 +1391,7 @@ function resolveInstallOn(installOn, uidMap) {
 // NAT Rulebase Parser
 // ---------------------------------------------------------------------------
 
-function parseNatRulebase(configJson, uidMap, warnings) {
+function parseNatRulebase(configJson, uidMap, autoNatRows, warnings) {
   const natRules = [];
   let ruleIndex = 1;
 
@@ -1190,9 +1410,20 @@ function parseNatRulebase(configJson, uidMap, warnings) {
     natRulebases.push(configJson['nat-rules']);
   }
 
-  for (const rulebase of natRulebases) {
+  const flatRulebases = natRulebases.map(flattenNatRulebase);
+  if (autoNatRows.length > 0) {
+    if (flatRulebases.length === 0) flatRulebases.push([]);
+    flatRulebases[0].push(...autoNatRows);
+  }
+  if (configJson['nat-rulebase']) warnPartialExport(configJson['nat-rulebase'], 'nat', warnings);
+
+  // Same for NAT rows, including the ones that end up left out
+  const rows = flatRulebases.flat();
+  rows.forEach((row, position) => { row.name ||= `NAT-${position + 1}`; });
+  makeNamesUnique(rows, 'nat', warnings);
+
+  for (const flatRules of flatRulebases) {
     const built = [];
-    const flatRules = flattenNatRulebase(rulebase);
     for (const rule of flatRules) {
       const natRule = buildNatRule(rule, uidMap, ruleIndex, warnings);
       if (natRule) {
@@ -1203,6 +1434,12 @@ function parseNatRulebase(configJson, uidMap, warnings) {
     natRules.push(...resolveDirectionalStaticNat(built, warnings, uidMap));
   }
 
+  if (natRules.some(rule => rule.translated_src?.type === 'no-nat') && natRules.some(rule => rule.type !== 'source')) {
+    warnings.push(createWarning('warning', 'nat',
+      'No-NAT rules are converted to source-nat off; Junos still applies static and destination NAT to that traffic',
+      'Check that no static or destination NAT rule matches the exempted traffic'));
+  }
+
   if (natRules.length > 0) {
     warnings.push(createWarning('info', 'nat',
       `Parsed ${natRules.length} NAT rule(s) from Check Point config`,
@@ -1210,6 +1447,103 @@ function parseNatRulebase(configJson, uidMap, warnings) {
   }
 
   return natRules;
+}
+
+/**
+ * Builds NAT rows for objects with automatic NAT (`nat-settings`) that no automatic rule in the
+ * export covers, in Check Point's order: static first, then hide from hosts to networks.
+ * Translated addresses are added to `uidMap` as objects. Unsupported settings are warned about.
+ */
+function synthesizeAutoNat(configJson, uidMap, warnings) {
+  const natRulebase = configJson['nat-rulebase'];
+  const listed = [
+    ...flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase),
+    ...flattenNatRulebase(configJson['nat-rules']),
+  // A row without the flag may be a manual one, which leaves the object's own NAT in place
+  ].filter(row => row['auto-generated'] === true);
+  const covered = new Set(listed.flatMap(row => (
+    ['original-source', 'original-destination'].map(cell => extractUidString(row[cell]))
+  )));
+
+  const rank = obj => (obj['nat-settings'].method === 'static' ? 0 : ['host', 'address-range', 'network'].indexOf(obj.type) + 1);
+  const natted = [...uidMap.values()]
+    .filter(obj => obj['nat-settings']?.['auto-rule'] === true && !covered.has(obj.uid))
+    .sort((left, right) => rank(left) - rank(right));
+  const takenNames = new Set([...uidMap.values()].map(obj => obj.name));
+
+  const addTranslatedObject = (obj, address) => {
+    const uid = `${obj.uid}#auto-nat`;
+    if (uidMap.has(uid)) return uid;
+    let name = `${obj.name}-nat`;
+    while (takenNames.has(name)) name += '-nat';
+    takenNames.add(name);
+    uidMap.set(uid, obj['nat-settings'].method === 'static' && obj.type === 'network'
+      ? { uid, type: 'network', name, subnet4: address, 'mask-length4': obj['mask-length4'] }
+      : { uid, type: 'host', name, 'ipv4-address': address });
+    return uid;
+  };
+
+  // An automatic hide row may show the object itself as translated source; the real
+  // translation is then in the object's nat-settings.
+  for (const row of listed) {
+    const source = resolveUid(row['original-source'], uidMap);
+    const settings = source?.['nat-settings'];
+    if (row.method !== 'hide' || !settings || extractUidString(row['translated-source']) !== source.uid) continue;
+    if (settings['hide-behind'] === 'gateway') row._behindGateway = true;
+    else if (settings['ipv4-address']) row['translated-source'] = addTranslatedObject(source, settings['ipv4-address']);
+  }
+
+  const rows = [];
+  for (const obj of natted) {
+    const settings = obj['nat-settings'];
+    const installOn = settings['install-on'] || 'All';
+    const behindGateway = settings.method === 'hide' && settings['hide-behind'] === 'gateway';
+    const address = settings['ipv4-address'];
+    let problem = null;
+    if (installOn !== 'All') problem = `it is installed only on ${installOn}`;
+    else if (!['host', 'network', 'address-range'].includes(obj.type)) problem = `object type ${obj.type} is not supported`;
+    else if (!['hide', 'static'].includes(settings.method)) problem = `method ${settings.method} is not supported`;
+    else if (!behindGateway && !address) problem = 'it has no IPv4 translated address';
+    else if (settings.method === 'static' && obj.type === 'address-range') problem = 'static NAT of an address range is not supported';
+    if (problem) {
+      warnings.push(createWarning('warning', `nat/auto/${obj.name}`,
+        `Automatic NAT on "${obj.name}" not converted — ${problem}`,
+        'Build the NAT rule manually'));
+      continue;
+    }
+
+    const translated = behindGateway ? null : addTranslatedObject(obj, address);
+    const row = {
+      type: 'nat-rule', name: `auto-${obj.name}`, method: settings.method, comments: `Automatic NAT of ${obj.name}`,
+      'original-source': obj.uid, 'original-destination': 'any', 'original-service': 'any',
+      'translated-source': translated || obj.uid, 'translated-destination': 'any', 'translated-service': 'any',
+      _behindGateway: behindGateway,
+    };
+    // Check Point does not hide traffic that stays inside the hidden network or range
+    if (settings.method === 'hide' && obj.type !== 'host') {
+      rows.push({
+        ...row, name: `auto-${obj.name}-intranet`, 'original-destination': obj.uid,
+        'translated-source': 'Original', 'translated-destination': 'Original', 'translated-service': 'Original',
+        _behindGateway: false,
+      });
+    }
+    rows.push(row);
+    if (settings.method === 'static') {
+      rows.push({
+        ...row, name: `auto-${obj.name}-inbound`,
+        'original-source': 'any', 'original-destination': translated,
+        'translated-source': 'any', 'translated-destination': obj.uid,
+      });
+    }
+  }
+  if (rows.length > 0 && flattenNatRulebase(Array.isArray(natRulebase) ? natRulebase : natRulebase?.rulebase)
+    .some(row => row['auto-generated'] !== true)) {
+    warnings.push(createWarning('warning', 'nat/auto',
+      'Automatic NAT built from object settings is placed after the listed manual rules; on Check Point, '
+        + 'manual rules below the automatic section come after it',
+      'Check the NAT rule order'));
+  }
+  return rows;
 }
 
 /**
@@ -1541,6 +1875,37 @@ function resolveDirectionalStaticNat(rules, warnings, uidMap) {
   return converted.filter(Boolean);
 }
 
+/** True when a NAT row's translated cell repeats its original object. */
+function isSameCell(row, cell) {
+  const original = extractUidString(row[`original-${cell}`]);
+  return original !== '' && extractUidString(row[`translated-${cell}`]) === original;
+}
+
+/** Lists the parts of a NAT rule's original match and scope that the converted rule would lose. */
+function unexpressedNatConditions(rule, uidMap) {
+  const reasons = [];
+  // Installed on specific gateways only: converting it would translate traffic on every gateway
+  const gateways = [rule['install-on'] || []].flat()
+    .filter(ref => !isUnrestricted(ref, uidMap) && (resolveUid(ref, uidMap)?.name || ref) !== 'All');
+  if (gateways.length > 0) {
+    reasons.push(`install-on ${gateways.map(ref => resolveUid(ref, uidMap)?.name || extractUidString(ref)).join(', ')}`);
+  }
+  for (const cell of ['source', 'destination', 'service']) {
+    if (rule[`${cell}-negate`] === true) reasons.push(`negated ${cell}`);
+  }
+  for (const cell of ['original-source', 'original-destination']) {
+    const refs = [rule[cell] || []].flat();
+    if (refs.some(ref => resolveUid(ref, uidMap)?.type === 'access-role')) reasons.push('access role');
+    reasons.push(...unexpressedObjects(refs, uidMap, false, new Set()));
+  }
+  // Junos NAT matches and pools need prefixes, not names
+  for (const cell of ['original-source', 'original-destination', 'translated-source', 'translated-destination']) {
+    const obj = resolveUid(rule[cell], uidMap);
+    if (obj?.type === 'dns-domain') reasons.push(`FQDN object "${formatObjectReferenceName(obj)}"`);
+  }
+  return reasons;
+}
+
 /**
  * Builds a NAT rule from a Check Point nat-rule object.
  */
@@ -1565,6 +1930,17 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   const transSrc = resolveTranslated(rule['translated-source'], origSrc, 'nat/trans-src');
   const transDst = resolveTranslated(rule['translated-destination'], origDst, 'nat/trans-dst');
   const transSvc = resolveTranslated(rule['translated-service'], origSvc, 'nat/trans-svc');
+
+  // "Original" (or the original object itself) in every translated column exempts the traffic
+  // from NAT. An automatic row naming the object itself hides it behind an address this export
+  // does not give.
+  const namesItself = !rule._behindGateway && isSameCell(rule, 'source')
+    && !isOriginalObject(rule['translated-source'], uidMap) && !isUnrestricted(rule['original-source'], uidMap);
+  const isIdentity = !rule._behindGateway && (namesItself || isOriginalObject(rule['translated-source'], uidMap))
+    && ['destination', 'service'].every(cell => !rule[`translated-${cell}`]
+      || isOriginalObject(rule[`translated-${cell}`], uidMap) || isSameCell(rule, cell));
+  const unknownHide = isIdentity && namesItself && rule['auto-generated'] === true;
+  const isExemption = isIdentity && !unknownHide;
 
   // Determine NAT type from method field
   const method = (rule.method || '').toLowerCase();
@@ -1591,6 +1967,12 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
     }
   }
 
+  if (rule._behindGateway) translated_src = { type: 'interface' };
+  if (isExemption) {
+    type = 'source';
+    translated_src = { type: 'no-nat', addresses: [] };
+  }
+
   // A static row translates one direction only; resolveDirectionalStaticNat pairs or converts it.
   const isChanged = (translated, original) => translated && translated !== 'any' && translated !== original;
   const translatesSource = isChanged(transSrc, origSrc);
@@ -1598,6 +1980,24 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
   let staticDirection = null;
   if (method === 'static' && translatesSource !== translatesDestination) {
     staticDirection = translatesSource ? 'outbound' : 'inbound';
+  }
+
+  const reasons = unexpressedNatConditions(rule, uidMap);
+  if (unknownHide) reasons.push('unknown hide address');
+  // The static rows carry their own source and service checks
+  if (!staticDirection) {
+    if (!isUnrestricted(rule['original-service'] || 'any', uidMap)) reasons.push('a service restriction');
+    if (type !== 'source' && origSrc !== 'any') reasons.push('a source restriction on destination or static NAT');
+  }
+  if (reasons.length > 0) {
+    const name = rule.name || `NAT-${ruleIndex}`;
+    const [kind, consequence] = isExemption
+      ? ['NAT exemption', 'traffic that was exempt may now be translated by a later NAT rule']
+      : ['NAT rule', 'a later NAT rule may translate that traffic'];
+    warnings.push(createWarning('warning', `nat/${name}`,
+      `${kind} "${name}" (cannot express: ${reasons.join('; ')}) not converted; ${consequence}`,
+      'Add the rule by hand, and check the rules after it'));
+    return null;
   }
 
   return {
@@ -1613,7 +2013,7 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
       ? transDst : null,
     translated_port: (transSvc && transSvc !== 'any' && transSvc !== origSvc)
       ? transSvc : null,
-    description: rule.comments || `NAT rule ${ruleIndex}`,
+    description: singleLine(rule.comments) || `NAT rule ${ruleIndex}`,
     _rule_index: ruleIndex,
   };
 }
@@ -1631,11 +2031,13 @@ function buildNatRule(rule, uidMap, ruleIndex, warnings) {
  * 2. Specific zone names set on objects
  * 3. Gateway interface topology
  *
- * Falls back to a default "checkpoint" zone if no topology data is available.
+ * Without topology data no zone is invented, except a "checkpoint" placeholder when there
+ * are NAT rules: Junos NAT rule-sets need a zone to be generated at all.
  */
-function deriveZones(configJson, uidMap, warnings) {
+function deriveZones(configJson, uidMap, hasNat, warnings) {
   const zones = [];
-  const zoneMap = {}; // zoneName → { interfaces: [], description }
+  // No prototype: zone names come from the input ("constructor" is a legal one)
+  const zoneMap = Object.create(null); // zoneName → { interfaces: [], description }
 
   // Check for gateway topology data
   const gateways = configJson['gateways'] || [];
@@ -1666,7 +2068,7 @@ function deriveZones(configJson, uidMap, warnings) {
             } else if (topo.toLowerCase() === 'internal') {
               zoneName = 'trust';
             } else {
-              zoneName = topo || 'checkpoint';
+              zoneName = topo;
             }
           }
 
@@ -1710,8 +2112,6 @@ function deriveZones(configJson, uidMap, warnings) {
             zoneName = 'untrust';
           } else if (zoneName.toLowerCase().includes('internal') || zoneName.toLowerCase().includes('inside')) {
             zoneName = 'trust';
-          } else {
-            zoneName = zoneName || 'checkpoint';
           }
         }
 
@@ -1748,16 +2148,19 @@ function deriveZones(configJson, uidMap, warnings) {
     });
   }
 
-  // If no zones were derived, create a default zone
   if (zones.length === 0) {
-    zones.push({
-      name: 'checkpoint',
-      description: 'Default zone — Check Point does not use traditional zones',
-      interfaces: [],
-    });
-    warnings.push(createWarning('info', 'zones',
-      'No topology or zone data found — created default "checkpoint" zone',
-      'Assign zones manually in the Zone Editor based on your network topology'));
+    if (hasNat) {
+      zones.push({
+        name: 'checkpoint',
+        description: 'Placeholder — zone unknown, assign the real zones',
+        interfaces: [],
+      });
+    }
+    warnings.push(createWarning(hasNat ? 'warning' : 'info', 'zones',
+      `Zone unknown: the export has no topology data, so assign zones by hand${hasNat
+        ? '. NAT uses the placeholder zone "checkpoint", which has no interfaces and matches no traffic until you do'
+        : ''}`,
+      'Assign zones in the Zone Editor based on your network topology'));
   }
 
   return zones;

@@ -4,7 +4,31 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+The Check Point importer was built from public documentation and synthetic data
+and is untested against a real export.
+
 ### Security
+- Check Point access rules are deactivated with a warning, instead of converted
+  wider, when they use: a VPN community, content, time object, install-on,
+  access role, negated service or negated Any, Internet, group-with-exclusion,
+  an unsupported, unresolved or unnamed object, an address object without an
+  address, an empty group or cell, a missing or self-referencing inline layer,
+  or a service that cannot be matched exactly (no or invalid port, source port
+  on a predefined application's port, protocol signature, match expression,
+  ICMPv6 type or code, unsupported service type).
+- Allows that depend on other ordered layers, or on rules missing from a partial
+  export, are deactivated.
+- The implicit drop of a Check Point inline layer is now emitted. A layer whose
+  implicit action is accept emits no rule and gets a warning.
+- A Check Point service object is no longer replaced by a predefined application
+  because of its name alone, and a bare (non-list) cell is no longer read as any.
+- Check Point NAT is left out with a warning when it is installed only on
+  specific gateways, is negated, restricts the service (outside static rows),
+  restricts the source of destination NAT, uses an FQDN object, hides behind an
+  unknown address, or matches objects that cannot be converted. A later NAT
+  rule may then translate that traffic.
+- A Check Point NAT rule translating an object to itself is an exemption
+  (`source-nat off`), not interface NAT.
 - A rule with both an application and the FortiGate service `ALL` converted to
   an active permit for application any. The application is now kept, and the
   rule is deactivated when the application has no Junos equivalent. Re-export
@@ -60,6 +84,19 @@ All notable changes to this project will be documented in this file.
 - The sanitizer no longer renames PAN-OS interface addresses as objects,
   breaks JSON strings that mention "application" or "address", or renames the
   FortiGate keyword `edit`. These dropped addresses or whole rule sets.
+
+### Fixed
+- Check Point automatic NAT defined only on objects was lost, and automatic hide
+  rows naming the object itself ignored its hide address.
+- Automatic hide NAT on a network or range now exempts traffic inside it.
+- Check Point no-NAT rules became interface NAT.
+- Duplicate Check Point rule names aborted the conversion.
+- Port ranges written as `>1024` or `<1024` and ICMP type/code services aborted
+  the conversion.
+- Self-referencing or very deep inline layers, a null access layer, a network
+  without a mask and a gateway topology named `constructor` crashed the parser.
+- Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
+  placeholder.
 
 ### Known limitation
 - Object and zone names are still not replaced at every place they are

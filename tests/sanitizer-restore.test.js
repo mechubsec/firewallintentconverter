@@ -502,7 +502,7 @@ const convert = async (text, format = 'set') => {
 const sampleText = name => SAMPLE_CONFIGS[name].xml || SAMPLE_CONFIGS[name].config
   || SAMPLE_CONFIGS[name].text || SAMPLE_CONFIGS[name].content;
 // These do not convert even unsanitized.
-const THROWS_RAW = ['basic', 'srx_basic', 'fortigate_basic', 'cisco_basic', 'checkpoint_basic', 'huawei_basic', 'srx_logicalsystems'];
+const THROWS_RAW = ['basic', 'srx_basic', 'fortigate_basic', 'cisco_basic', 'huawei_basic', 'srx_logicalsystems'];
 // The XML builder rejects these unsanitized too.
 const THROWS_RAW_XML = ['gcp_fw_simple', 'gcp_fw_medium', 'gcp_fw_complex', 'aws_sg_medium', 'aws_sg_complex', 'azure_nsg_medium', 'azure_nsg_complex'];
 const CONVERTIBLE = Object.keys(SAMPLE_CONFIGS).filter(name => !THROWS_RAW.includes(name));
