@@ -4476,7 +4476,7 @@ set static-route 10.0.0.0/8 nexthop gateway address 10.1.1.1 on`,
     description: 'OPNsense: config.xml, 3 interfaces, aliases, legacy and new filter rules, port forward, outbound NAT, static route',
     xml: `<?xml version="1.0"?>
 <opnsense>
-  <system><hostname>opnsense-lab</hostname></system>
+  <system><hostname>fw-example</hostname></system>
   <interfaces>
     <wan><enable>1</enable><if>vtnet0</if><descr>WAN</descr><ipaddr>203.0.113.2</ipaddr><subnet>24</subnet></wan>
     <lan><enable>1</enable><if>vtnet1</if><descr>LAN</descr><ipaddr>192.168.10.1</ipaddr><subnet>24</subnet></lan>

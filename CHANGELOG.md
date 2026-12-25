@@ -8,6 +8,9 @@ All notable changes to this project will be documented in this file.
 - OPNsense `config.xml` as a source (interfaces, aliases, services, filter
   rules, NAT, static routes). Built from OPNsense source and synthetic data;
   not checked against a real firewall.
+- The sanitizer redacts OPNsense credential elements, including OpenVPN static
+  keys and plugin tokens, and gives each OPNsense rule description its own
+  placeholder so rules stay distinguishable.
 
 ### Fixed
 - XML output was malformed when the address book held a dynamic, geography or
