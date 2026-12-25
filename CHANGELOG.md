@@ -16,17 +16,27 @@ All notable changes to this project will be documented in this file.
   one), `10.0.0.1` was restored inside `10.0.0.10`, and restored values could be
   replaced a second time (`10.0.0.0/8 next-hop 10.100.0.1` exported as
   `172.16.10.101/8 next-hop 172.16.10.102`).
-  **Check again every output you downloaded, copied or pushed from the page:**
-  set commands and XML, above all address-book entries, interface addresses,
-  routes, NAT rules and pools, VPN endpoints and traffic selectors, and IPv6
-  addresses. Load the original source configuration again, parse and convert
-  it: a project saved earlier still holds the old, wrong placeholders.
-- Address blocks now map to placeholder blocks of the same size, so containment,
-  overlap, ranges and host bits survive conversion. One restore function, used
-  by Download, Copy and Push, replaces each placeholder once.
+  **Check again every output you downloaded, copied, pushed, merged or
+  exported as Terraform or Ansible from the page:** set commands and XML, above
+  all address-book entries, interface addresses, routes, NAT rules and pools,
+  VPN endpoints and traffic selectors, and IPv6 addresses. Load the original
+  source configuration again, parse and convert it: a project saved earlier
+  still holds the old, wrong placeholders. Merged (logical system) output could
+  carry one configuration's addresses in another's place, and Terraform and
+  Ansible exports were never restored at all.
+- Placeholders now come only from never-routed space (`240.0.0.0/4`,
+  `fec0::/10`). Each address moves with at least its /24 (IPv6 /64) and each
+  declared network or range as one block, so containment and host bits survive
+  conversion. A supernet's contents are repositioned inside it.
+- **New warning.** When a placeholder cannot be restored exactly (a mask the
+  sanitizer did not see, a project loaded without its restore table, a
+  240.0.0.0/4 address in the source), Copy, Download, Terraform and Ansible
+  still work but say which values are left, and Push to device refuses.
 - A summary shorter than /8 (IPv6 /16) written as its network address, such as
-  `0.0.0.0/1`, now stays in the sanitized text.
-- IPv6 addresses such as `2001:470::1:2` were not sanitized at all.
+  `0.0.0.0/1`, and a range as wide as one, stay in the sanitized text. A config
+  that cannot be sanitized safely is now refused with a message.
+- IPv6 addresses such as `2001:470::1:2` were not sanitized at all, and only
+  the IPv4 tail of `2620:1:2::10.1.1.1` was.
 - The sanitizer no longer renames PAN-OS interface addresses as objects,
   breaks JSON strings that mention "application" or "address", or renames the
   FortiGate keyword `edit`. These dropped addresses or whole rule sets.
