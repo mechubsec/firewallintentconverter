@@ -22,7 +22,7 @@ import {
   xmlText,
 } from '../security/junos-serialization.js';
 import { findNegationIssues, findPolicyReferenceIssues, findUnresolvedServiceGroups, isEmittableSchedule } from '../security/policy-reference-integrity.js';
-import { mapAction } from './srx-converter.js';
+import { mapAction, mapAuthAlgorithm, resolveIkeExternalInterface, tunnelBindInterface } from './srx-converter.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateJunosInput } from '../security/junos-input-validation.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
@@ -185,7 +185,7 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
   buildScreenXml(config.screen_config, lines, identifierNames);
 
   // VPN / IPsec
-  buildVpnXml(config.vpn_tunnels, lines, identifierNames);
+  buildVpnXml(config.vpn_tunnels, lines, identifierNames, interfaceMappings, warnings);
 
   // Syslog
   buildSyslogXml(config.syslog_config, lines);
@@ -2204,8 +2204,27 @@ function buildRoutingXml(config, lines, identifierNames) {
   }
 }
 
-function buildVpnXml(tunnels, lines, identifierNames) {
+function buildVpnXml(tunnels, lines, identifierNames, interfaceMappings, warnings) {
   if (!tunnels || tunnels.length === 0) return;
+
+  // Resolved once: a null entry is left out of both the IKE and IPsec sections.
+  const externalInterfaces = tunnels.map((vpn, vpnIndex) => {
+    const ownerPath = `vpn_tunnels[${vpnIndex}]`;
+    const vpnName = vpn.name
+      ? identifierNames.definition(`${ownerPath}.name`)
+      : identifierNames.generated(ownerPath, 'ipsec-vpn');
+    return resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings);
+  });
+  if (!externalInterfaces.some(Boolean)) return;
+
+  // bind-interface fails the commit check unless the st0 unit exists.
+  const boundUnits = new Set(tunnels
+    .filter((vpn, vpnIndex) => externalInterfaces[vpnIndex] && vpn.tunnel_interface)
+    .map(vpn => tunnelBindInterface(vpn, interfaceMappings)));
+  for (const boundUnit of boundUnits) {
+    const [base, unit = '0'] = boundUnit.split('.');
+    lines.push(`  <interfaces><interface><name>${xmlText(base)}</name><unit><name>${xmlText(unit)}</name><family><inet/></family></unit></interface></interfaces>`);
+  }
 
   // IKE section
   lines.push('  <security>');
@@ -2213,6 +2232,7 @@ function buildVpnXml(tunnels, lines, identifierNames) {
 
   const emittedProposals = new Set();
   for (let vpnIndex = 0; vpnIndex < tunnels.length; vpnIndex += 1) {
+    if (!externalInterfaces[vpnIndex]) continue;
     const vpn = tunnels[vpnIndex];
     const ownerPath = `vpn_tunnels[${vpnIndex}]`;
     const ikeProposalName = vpn.ike_proposal?.name
@@ -2227,7 +2247,7 @@ function buildVpnXml(tunnels, lines, identifierNames) {
       lines.push(`        <authentication-method>${ikeProposal.auth_method || 'pre-shared-keys'}</authentication-method>`);
       lines.push(`        <dh-group>${ikeProposal.dh_group || 'group14'}</dh-group>`);
       lines.push(`        <encryption-algorithm>${ikeProposal.encryption || 'aes-256-cbc'}</encryption-algorithm>`);
-      lines.push(`        <authentication-algorithm>${ikeProposal.authentication || 'sha-256'}</authentication-algorithm>`);
+      lines.push(`        <authentication-algorithm>${mapAuthAlgorithm(ikeProposal.authentication || 'sha-256', 'ike')}</authentication-algorithm>`);
       if (ikeProposal.lifetime) lines.push(`        <lifetime-seconds>${ikeProposal.lifetime}</lifetime-seconds>`);
       lines.push('      </proposal>');
     }
@@ -2241,11 +2261,13 @@ function buildVpnXml(tunnels, lines, identifierNames) {
     lines.push('      <policy>');
     lines.push(`        <name>${xmlText(ikePolicyName)}</name>`);
     lines.push(`        <proposals>${xmlText(ikeProposalReference)}</proposals>`);
+    lines.push('        <pre-shared-key><ascii-text>CHANGE-ME</ascii-text></pre-shared-key>');
     lines.push('      </policy>');
     lines.push('      <gateway>');
     lines.push(`        <name>${xmlText(gwName)}</name>`);
     if (vpn.ike_gateway?.address) lines.push(`        <address>${vpn.ike_gateway.address}</address>`);
     lines.push(`        <ike-policy>${xmlText(identifierNames.reference(`${ownerPath}.name#ike-policy`))}</ike-policy>`);
+    lines.push(`        <external-interface>${xmlText(externalInterfaces[vpnIndex])}</external-interface>`);
     if (vpn.ike_gateway?.ike_version === 'v2') lines.push('        <version>v2-only</version>');
     lines.push('      </gateway>');
   }
@@ -2255,6 +2277,7 @@ function buildVpnXml(tunnels, lines, identifierNames) {
   lines.push('    <ipsec>');
   const emittedIpsec = new Set();
   for (let vpnIndex = 0; vpnIndex < tunnels.length; vpnIndex += 1) {
+    if (!externalInterfaces[vpnIndex]) continue;
     const vpn = tunnels[vpnIndex];
     const ownerPath = `vpn_tunnels[${vpnIndex}]`;
     const ipsecProposalName = vpn.ipsec_proposal?.name
@@ -2267,7 +2290,7 @@ function buildVpnXml(tunnels, lines, identifierNames) {
       lines.push(`        <name>${xmlText(ipsecProposalName)}</name>`);
       lines.push(`        <protocol>${ipsecProposal.protocol || 'esp'}</protocol>`);
       lines.push(`        <encryption-algorithm>${ipsecProposal.encryption || 'aes-256-cbc'}</encryption-algorithm>`);
-      lines.push(`        <authentication-algorithm>${ipsecProposal.authentication || 'hmac-sha-256-128'}</authentication-algorithm>`);
+      lines.push(`        <authentication-algorithm>${mapAuthAlgorithm(ipsecProposal.authentication || 'hmac-sha-256-128')}</authentication-algorithm>`);
       if (ipsecProposal.lifetime) lines.push(`        <lifetime-seconds>${ipsecProposal.lifetime}</lifetime-seconds>`);
       lines.push('      </proposal>');
     }
@@ -2276,6 +2299,9 @@ function buildVpnXml(tunnels, lines, identifierNames) {
     lines.push('      <policy>');
     lines.push(`        <name>${xmlText(ipsecPolicyName)}</name>`);
     lines.push(`        <proposals>${xmlText(identifierNames.reference(`${ownerPath}.ipsec_proposal.name`))}</proposals>`);
+    if (ipsecProposal.pfs_group) {
+      lines.push(`        <perfect-forward-secrecy><keys>${xmlText(ipsecProposal.pfs_group)}</keys></perfect-forward-secrecy>`);
+    }
     lines.push('      </policy>');
 
     // VPN definition
@@ -2287,8 +2313,7 @@ function buildVpnXml(tunnels, lines, identifierNames) {
     lines.push(`        <ike><gateway>${xmlText(identifierNames.reference(`${ownerPath}.ike_gateway.name`))}</gateway></ike>`);
     lines.push(`        <ipsec-policy>${xmlText(identifierNames.reference(`${ownerPath}.name#ipsec-policy`))}</ipsec-policy>`);
     if (vpn.tunnel_interface) {
-      const bindIf = vpn.tunnel_interface.startsWith('st0') ? vpn.tunnel_interface : 'st0.0';
-      lines.push(`        <bind-interface>${bindIf}</bind-interface>`);
+      lines.push(`        <bind-interface>${xmlText(tunnelBindInterface(vpn, interfaceMappings))}</bind-interface>`);
     }
     if (vpn.proxy_id && vpn.proxy_id.length > 0) {
       for (let i = 0; i < vpn.proxy_id.length; i++) {

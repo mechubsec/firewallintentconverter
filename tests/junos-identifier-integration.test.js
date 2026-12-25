@@ -2031,7 +2031,7 @@ describe('XML identifier-plan integration', () => {
 
   it('emits planned fallback proposal definitions for minimal VPNs', () => {
     const config = baseAdvancedConfig();
-    config.vpn_tunnels = [{ name: 'Minimal VPN' }];
+    config.vpn_tunnels = [{ name: 'Minimal VPN', ike_gateway: { external_interface: 'ge-0/0/0.0' } }];
     const result = buildSrxXml(config);
     const proposals = result.identifierMappings.entries.filter(entry => (
       ['ike-proposal', 'ipsec-proposal'].includes(entry.namespace)

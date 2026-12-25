@@ -3031,6 +3031,52 @@ function convertEvpnConfig(evpnConfig, commands, warnings, summary, interfaceMap
   commands.push('');
 }
 
+/**
+ * The st0 unit a route-based VPN binds to.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel with a tunnel_interface
+ * @param {Object} interfaceMappings - Source → SRX interface names
+ * @returns {string}
+ */
+export function tunnelBindInterface(vpn, interfaceMappings) {
+  const mapped = mapInterfaceName(vpn.tunnel_interface, interfaceMappings);
+  return mapped.startsWith('st0') ? mapped : 'st0.0';
+}
+
+/**
+ * Finds the SRX external-interface for a VPN's IKE gateway, and warns when
+ * there is none (the VPN must then be left out) or when it had to be assumed.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel
+ * @param {Object} interfaceMappings - Source → SRX interface names
+ * @param {string} vpnName - Junos VPN name, for the warnings
+ * @param {Object[]} warnings - Appended to
+ * @returns {string|null} Unit-qualified interface name, or null to skip the VPN
+ */
+export function resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings) {
+  const withUnit = name => (name.includes('.') ? name : `${name}.0`);
+  const { external_interface: externalInterface, local_address: localAddress } = vpn.ike_gateway || {};
+  if (externalInterface) {
+    const mapped = mapInterfaceName(externalInterface, interfaceMappings);
+    if (/^(ge|xe|et|ae|lo|irb|st|reth)-?\d/.test(mapped)) return withUnit(mapped);
+  }
+  if (localAddress) {
+    const mapped = mapInterfaceName(localAddress, interfaceMappings);
+    if (/^(ge|xe|et|ae|lo|irb|reth)-?\d/.test(mapped)) return withUnit(mapped);
+    // An IP does not tell us the interface.
+    if (/^\d+\.\d+\.\d+\.\d+/.test(localAddress)) {
+      warnings.push(createWarning('warning', `vpn/${vpnName}`,
+        `IKE gateway local-address "${localAddress}" is an IP — using ge-0/0/0.0 as external-interface`,
+        'Verify the correct external interface for this VPN tunnel'));
+      return 'ge-0/0/0.0';
+    }
+  }
+  warnings.push(createWarning('warning', `vpn/${vpnName}`,
+    `VPN "${vpn.name}" skipped — external interface could not be determined from source config`,
+    'Manually configure IKE gateway external-interface'));
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // VxLAN Configuration (standalone, non-EVPN)
 // ---------------------------------------------------------------------------
@@ -3516,7 +3562,7 @@ function convertScreenConfig(screens, commands, warnings, summary, identifiers, 
  * @param {'ike'|'ipsec'} context - Whether this is for an IKE or IPsec proposal
  * @returns {string} Valid Junos authentication-algorithm value
  */
-function mapAuthAlgorithm(algo, context = 'ipsec') {
+export function mapAuthAlgorithm(algo, context = 'ipsec') {
   const ikeMap = {
     'sha256': 'sha-256',
     'sha-256': 'sha-256',
@@ -3563,8 +3609,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
   // vSRX commit check fails if bind-interface references an unconfigured st0 unit.
   for (const vpn of tunnels) {
     if (vpn.tunnel_interface) {
-      const mappedTunnel = mapInterfaceName(vpn.tunnel_interface, interfaceMappings);
-      const bindIf = mappedTunnel.startsWith('st0') ? mappedTunnel : 'st0.0';
+      const bindIf = tunnelBindInterface(vpn, interfaceMappings);
       if (!emittedTunnelInterfaces.has(bindIf)) {
         emittedTunnelInterfaces.add(bindIf);
         const [stBase, stUnit = '0'] = bindIf.split('.');
@@ -3580,40 +3625,8 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       ? identifiers.nameForDefinition(`${ownerPath}.name`)
       : identifiers.nameForGenerated(ownerPath, 'ipsec-vpn');
 
-    // Bug 7 fix: Determine the external interface for IKE gateway.
-    // If the source vendor interface can't be mapped to a valid SRX interface,
-    // skip the entire VPN config with a warning instead of emitting invalid config.
-    let resolvedExtIf = null;
-    if (vpn.ike_gateway?.external_interface) {
-      const candidateIf = mapInterfaceName(
-        vpn.ike_gateway.external_interface,
-        interfaceMappings,
-      );
-      // Check if it's already a valid SRX interface name (e.g., ge-0/0/0.0)
-      if (/^(ge|xe|et|ae|lo|irb|st|reth)-?\d/.test(candidateIf)) {
-        resolvedExtIf = candidateIf.includes('.') ? candidateIf : `${candidateIf}.0`;
-      }
-    }
-    if (!resolvedExtIf && vpn.ike_gateway?.local_address) {
-      // local_address might be an IP, not an interface — use fallback
-      const la = vpn.ike_gateway.local_address;
-      const mappedLocal = mapInterfaceName(la, interfaceMappings);
-      if (/^(ge|xe|et|ae|lo|irb|reth)-?\d/.test(mappedLocal)) {
-        resolvedExtIf = mappedLocal.includes('.') ? mappedLocal : `${mappedLocal}.0`;
-      }
-      // If local_address is an IP address, we can't derive the interface — use ge-0/0/0.0 as default
-      if (!resolvedExtIf && /^\d+\.\d+\.\d+\.\d+/.test(la)) {
-        resolvedExtIf = 'ge-0/0/0.0';
-        warnings.push(createWarning('warning', `vpn/${vpnName}`,
-          `IKE gateway local-address "${la}" is an IP — using ge-0/0/0.0 as external-interface`,
-          'Verify the correct external interface for this VPN tunnel'));
-      }
-    }
-    if (!resolvedExtIf) {
-      // No valid external interface found — skip VPN with warning
-      warnings.push(createWarning('warning', `vpn/${vpnName}`,
-        `VPN "${vpn.name}" skipped — external interface could not be determined from source config`,
-        'Manually configure IKE gateway external-interface'));
+    const external = resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings);
+    if (!external) {
       commands.push(`# WARNING: VPN "${vpn.name}" skipped — IKE gateway external-interface not resolvable`);
       continue;
     }
@@ -3654,8 +3667,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       }
       const policyRef = identifiers.nameForReference(`${ownerPath}.name#ike-policy`);
       commands.push(`set security ike gateway ${gwName} ike-policy ${policyRef}`);
-      // Bug 7 fix: Use resolved external interface instead of raw vendor interface name
-      commands.push(`set security ike gateway ${gwName} external-interface ${resolvedExtIf}`);
+      commands.push(`set security ike gateway ${gwName} external-interface ${external}`);
       if (vpn.ike_gateway?.ike_version === 'v2') {
         commands.push(`set security ike gateway ${gwName} version v2-only`);
       }
@@ -3690,8 +3702,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
     commands.push(`set security ipsec vpn ${vpnName} ike gateway ${gatewayRef}`);
     commands.push(`set security ipsec vpn ${vpnName} ike ipsec-policy ${ipsecPolicyRef}`);
     if (vpn.tunnel_interface) {
-      const mappedTunnel = mapInterfaceName(vpn.tunnel_interface, interfaceMappings);
-      const bindIf = mappedTunnel.startsWith('st0') ? mappedTunnel : 'st0.0';
+      const bindIf = tunnelBindInterface(vpn, interfaceMappings);
       commands.push(`set security ipsec vpn ${vpnName} bind-interface ${bindIf}`);
     }
 

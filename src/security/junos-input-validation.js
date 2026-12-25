@@ -292,9 +292,8 @@ function validateVpn(tunnels, basePath) {
     if (gateway.external_interface) validateInterfaceName(gateway.external_interface, `${vpnPath}.ike_gateway.external_interface`);
     if (vpn.tunnel_interface) validateInterfaceName(vpn.tunnel_interface, `${vpnPath}.tunnel_interface`);
     if (gateway.address) validateNetworkEndpoint(gateway.address, `${vpnPath}.ike_gateway.address`);
-    if (gateway.local_address && !/^(?:ge|xe|et|ae|lo|irb|reth)-?\d/i.test(gateway.local_address)) {
-      setAddressOrPrefix(gateway.local_address, `${vpnPath}.ike_gateway.local_address`);
-    }
+    // An address or a vendor interface name; the token pattern covers both.
+    if (gateway.local_address) validateInterfaceName(gateway.local_address, `${vpnPath}.ike_gateway.local_address`);
     (vpn.proxy_id || []).forEach((selector, selectorIndex) => {
       if (selector.local) setAddressOrPrefix(selector.local, `${vpnPath}.proxy_id[${selectorIndex}].local`);
       if (selector.remote) setAddressOrPrefix(selector.remote, `${vpnPath}.proxy_id[${selectorIndex}].remote`);
