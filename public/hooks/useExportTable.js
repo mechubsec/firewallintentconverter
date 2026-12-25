@@ -23,7 +23,8 @@ export default function useExportRestore() {
       problem = 'This project was saved by an earlier version, so addresses in this output can be wrong. Parse the original configuration again.';
     } else if (unresolved.length > 0) {
       const shown = unresolved.slice(0, 5).join(', ') + (unresolved.length > 5 ? ', …' : '');
-      problem = `${unresolved.length} placeholder(s) could not be restored and are still in the output: ${shown}.`;
+      problem = `${unresolved.length} placeholder(s) could not be restored and are still in the output: ${shown}. `
+        + 'Rules built from the listed values can be incomplete: parse the original configuration again.';
     }
     return { text: restored, problem };
   }, [config.sanitizationTable, merge.mergeMode, merge.configSlots]);

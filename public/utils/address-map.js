@@ -427,12 +427,21 @@ export function isLegacyTable(table) {
 }
 
 /**
- * Text that was hidden with `table` gets its originals back, so that hiding it again does not
- * record placeholders as originals.
+ * Why `text` must not be hidden: it is edited hidden text of an earlier version, whose
+ * placeholders look like real addresses and would be recorded as originals.
+ * @param {string} text - Text about to be hidden.
+ * @param {{hiddenText?: string|null, sanitizationTable?: Array<object>|null}} state
+ * @returns {string|null}
  */
-export function unhide(text, table) {
-  const hidden = !isLegacyTable(table) && table?.some(entry => ADDRESS_TYPES.has(entry.type) && text.includes(entry.placeholder));
-  return hidden ? restoreSanitized(text, table).text : text;
+export function oldHiddenTextRefusal(text, { hiddenText, sanitizationTable: table }) {
+  if (text === hiddenText || !isLegacyTable(table)) return null;
+  const present = new Set(text.match(ADDRESS_RE));
+  const entries = table.filter(entry => entry.restore && ADDRESS_TYPES.has(entry.type));
+  const count = key => entries.filter(entry => present.has(entry[key].split('/')[0])).length;
+  const placeholders = count('placeholder');
+  if (placeholders * 2 < entries.length || placeholders <= count('original')) return null;
+  return 'This text still holds placeholders from a project saved by an earlier version. '
+    + 'Load the original configuration, or reload the page first if this is a new one.';
 }
 
 /** True when the text is nothing but an IPv4 or IPv6 address, with or without a prefix. */

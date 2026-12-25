@@ -8,7 +8,7 @@
 import { detectVendor } from '../../src/parsers/parser-utils.js';
 import { normalizeConversionOutput } from '../../src/conversion/conversion-output.js';
 import { redactConfigSecrets } from './secret-detection.js';
-import { isAddressLiteral, replaceAddresses, unhide } from './address-map.js';
+import { isAddressLiteral, oldHiddenTextRefusal, replaceAddresses } from './address-map.js';
 
 function normalizeEngineOutput(output, format) {
   if (format === 'set' && Array.isArray(output?.commands)) {
@@ -175,15 +175,31 @@ const BUILTIN_SKIP = new Set([
 const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopback\d*|ge-\d+\/\d+\/\d+|xe-\d+\/\d+\/\d+|et-\d+\/\d+\/\d+|ae\d+|irb\d*|vlan\d*|st\d+|reth\d+|em\d+|fxp\d+|me\d+|management\d*|ethernet\d*|gigabitethernet\d*|fastethernet\d*|tengigabitethernet\d*|tunnel\d*|bvi\d*|null\d*|any|self)$/i;
 
 /**
+ * sanitizeConfig for the page. The exact text a table was made for is used as it is:
+ * hiding it again would rename things and record placeholders as originals.
+ * @param {string} text - Config text.
+ * @param {{hiddenText?: string|null, sanitizationTable?: Array<object>|null}} state
+ * @param {Array<Array<object>>} [otherTables]
+ * @returns {{sanitizedText: string, replacements: Array<object>, reused?: boolean}}
+ * @throws {Error} For edited hidden text of an earlier version.
+ */
+export function hideConfig(text, state, otherTables) {
+  if (text === state.hiddenText && state.sanitizationTable) {
+    return { sanitizedText: text, replacements: state.sanitizationTable, reused: true };
+  }
+  const refusal = oldHiddenTextRefusal(text, state);
+  if (refusal) throw new Error(refusal);
+  return sanitizeConfig(text, otherTables);
+}
+
+/**
  * Sanitize sensitive data in a firewall configuration string.
  * Supports PAN-OS XML, FortiGate, Cisco ASA, Juniper SRX, and generic formats.
  * @param {string} configText - Raw configuration text.
  * @param {Array<Array<object>>} [otherTables] - Tables of other merge slots: nothing in them is reused.
  * @returns {{ sanitizedText: string, replacements: Array, stats: Object }}
  */
-export function sanitizeConfig(configText, otherTables = [], previousTable = null) {
-  // Hidden text that is hidden again must keep its originals
-  configText = unhide(configText, previousTable);
+export function sanitizeConfig(configText, otherTables = []) {
   if (!configText || typeof configText !== 'string') {
     throw new Error('configText is required and must be a string');
   }

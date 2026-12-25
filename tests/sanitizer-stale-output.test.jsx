@@ -3,7 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The real reducers behind the context hooks, so that every render reads what was dispatched.
-const store = vi.hoisted(() => ({ reducers: {}, state: {}, ui: [] }));
+const store = vi.hoisted(() => ({ reducers: {}, state: {}, ui: [], fetch: null }));
+vi.mock('../public/utils/bridge-client.js', async importOriginal => ({
+  ...await importOriginal(), bridgeFetch: (...args) => store.fetch(...args),
+}));
 const context = name => () => ({
   get state() { return store.state[name]; },
   dispatch: (action) => { store.state[name] = store.reducers[name](store.state[name], action); },
@@ -16,6 +19,7 @@ vi.mock('../public/contexts/UIContext.jsx', async importOriginal => ({
   ...await importOriginal(), useUIContext: () => ({ state: store.state.ui, dispatch: action => store.ui.push(action) }),
 }));
 
+const { sanitizeConfig } = await import('../public/utils/engine.js');
 const { SAMPLE_CONFIGS } = await import('../public/components/sample-configs.jsx');
 const config = await vi.importActual('../public/contexts/ConfigContext.jsx');
 const merge = await vi.importActual('../public/contexts/MergeContext.jsx');
@@ -24,10 +28,13 @@ const ui = await vi.importActual('../public/contexts/UIContext.jsx');
 const { default: useConfig } = await import('../public/hooks/useConfig.js');
 const { default: useExportRestore } = await import('../public/hooks/useExportTable.js');
 const { default: App } = await import('../public/app.jsx');
+const { default: usePush } = await import('../public/hooks/usePush.js');
+const { default: useProject, assembleProjectStateBag } = await import('../public/hooks/useProject.js');
+const { serializeProjectExport } = await import('../public/utils/project-security.js');
 
 beforeEach(() => {
-  store.reducers = { config: config.configReducer, merge: merge.mergeReducer, conv: conversion.conversionReducer, undo: state => state };
-  store.state = { config: { ...config.initialState }, merge: { ...merge.initialState }, conv: { ...conversion.initialState }, undo: {}, ui: { ...ui.initialState } };
+  store.reducers = { config: config.configReducer, merge: merge.mergeReducer, conv: conversion.conversionReducer, undo: (state, action) => [...state, action.type] };
+  store.state = { config: { ...config.initialState }, merge: { ...merge.initialState }, conv: { ...conversion.initialState }, undo: [], ui: { ...ui.initialState } };
   store.state.ui.llmRiskAcceptance = 'all';
   store.ui = [];
 });
@@ -44,7 +51,7 @@ const parse = () => render(useConfig).handleParse('srx');
 /** Stand in for Convert: the output holds the placeholders of the hidden text. */
 const convert = () => store.state.conv = conversion.conversionReducer(store.state.conv, {
   type: 'SET_CONVERSION_RESULT',
-  output: { format: 'set', commands: (store.state.config.configText || 'set system host-name a').split('\n').filter(Boolean), identifierMappings: { version: 1, entries: [] } },
+  output: { format: 'set', commands: (store.state.config.configText.startsWith('set ') ? store.state.config.configText : 'set system host-name a').split('\n').filter(Boolean), identifierMappings: { version: 1, entries: [] } },
 });
 const exported = () => render(useExportRestore)(store.state.conv.srxOutput.commands.join('\n'));
 
@@ -73,19 +80,121 @@ describe('an output is only restored with the table it was made from', () => {
     expect(exported().text).toContain('10.1.1.5');
   });
 
-  it('keeps everything when sanitizing the same hidden text again', () => {
-    paste(`${store.state.config.configText}\n`);
-    render(useConfig).handleSanitize();
-    expect(store.state.config.intermediateConfig).not.toBeNull();
-    expect(exported().text).toContain('10.1.1.5');
-  });
-
-  it('restores the originals after parsing again and again', async () => {
+  it('restores the originals after parsing three times', async () => {
+    const hidden = store.state.config.configText;
     await parse();
-    paste(`${store.state.config.configText}\n`);
     await parse();
     convert();
-    expect(exported().text).toContain('10.1.1.5');
+    expect(store.state.config.configText).toBe(hidden);
+    expect(store.state.config.isSanitized).toBe(true);
+    expect(exported()).toMatchObject({ problem: null, text: line('10.1.1.5') });
+  });
+
+  it('warns and refuses push for edited hidden text', async () => {
+    paste(`${store.state.config.configText}\n${line('172.16.9.9')}`);
+    await parse();
+    convert();
+    expect(exported().text).not.toContain('10.1.1.5');
+    expect(exported().text).toContain('172.16.9.9');
+    expect(exported().problem).toMatch(/could not be restored.*can be incomplete.*original configuration/);
+    store.fetch = vi.fn();
+    await render(usePush).loadConfig('lab');
+    expect(store.fetch).not.toHaveBeenCalled();
+  });
+
+  it('never gives the hidden text of another config the addresses of this one', async () => {
+    const other = sanitizeConfig(`${line('192.168.50.5')}\n${line('172.16.9.9')}`).sanitizedText;
+    paste(other);
+    await parse();
+    convert();
+    expect(exported().text).not.toContain('10.1.1.5');
+    expect(exported().problem).not.toBeNull();
+  });
+});
+
+const FORTIGATE = [
+  'config firewall address', 'edit "Backup Servers"', 'set subnet 10.1.1.0 255.255.255.0', 'next', 'end',
+  'config firewall policy', 'edit 1', 'set name "p"', 'set srcintf "port1"', 'set dstintf "port2"',
+  'set srcaddr "Backup Servers"', 'set dstaddr "all"', 'set action accept', 'set schedule "always"',
+  'set service "ALL"', 'next', 'end',
+].join('\n');
+
+it('sanitizing after accepting a rule keeps the review, the output and the undo history', async () => {
+  paste(FORTIGATE);
+  await render(useConfig).handleParse('fortigate');
+  const rule = store.state.config.intermediateConfig.security_policies[0];
+  render(useConfig).handleUpdateRule(0, { ...rule, _review_status: 'accepted' });
+  convert();
+  store.state.undo = [];
+  const { srxOutput } = store.state.conv;
+  render(useConfig).handleSanitize();
+  expect(store.ui.filter(action => action.field === 'error')).toEqual([]);
+  expect(store.state.config.intermediateConfig.security_policies[0]._review_status).toBe('accepted');
+  expect(store.state.conv.srxOutput).toBe(srxOutput);
+  expect(store.state.undo).toEqual([]);
+  expect(store.state.config.isSanitized).toBe(true);
+});
+
+/** Save the current workspace and load it into an empty one, through the real project hook. */
+async function saveAndLoad() {
+  const { config: cfg, conv, merge: slots } = store.state;
+  // The JSON round trip splits parseStats from intermediateConfig.metadata, which saving rejects as shared.
+  const { serialized } = await serializeProjectExport(
+    JSON.parse(JSON.stringify(assembleProjectStateBag(cfg, conv, store.state.ui, slots))), 'p', { mode: 'unsanitized', confirmation: 'EXPORT UNSANITIZED' });
+  store.state = { ...store.state, config: { ...config.initialState }, merge: { ...merge.initialState }, conv: { ...conversion.initialState } };
+  vi.stubGlobal('FileReader', class { readAsText() { this.onload({ target: { result: serialized } }); } });
+  const project = render(useProject);
+  project.handleLoadProjectFile({ target: { files: [{ size: serialized.length }] } });
+  await project.confirmPendingImport({ acknowledgement: true });
+  const review = store.ui.findLast(action => action.name === 'loadConfirm' && action.value).value;
+  project.applyLoadedProject(review.project, review.security);
+  vi.unstubAllGlobals();
+}
+
+it('a loaded project parses its hidden text without hiding it again', async () => {
+  paste(line('10.1.1.5'));
+  await parse();
+  const hidden = store.state.config.configText;
+  await saveAndLoad();
+  expect(store.state.config.configText).toBe(hidden);
+  await parse();
+  convert();
+  expect(exported()).toMatchObject({ problem: null, text: line('10.1.1.5') });
+});
+
+it('a loaded merge project parses its hidden slot without hiding it again', async () => {
+  await merging();
+  await saveAndLoad();
+  const before = store.state.merge.configSlots[0];
+  await appProp('onParseSlot')(0);
+  expect(store.state.merge.configSlots[0].configText).toBe(before.configText);
+  expect(store.state.merge.configSlots[0].sanitizationTable).toEqual(before.sanitizationTable);
+});
+
+describe('a project saved by an earlier version', () => {
+  const LEGACY = [{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }];
+  const hidden = line('10.0.0.1');
+  beforeEach(() => {
+    store.state.config = { ...config.initialState, configText: hidden, isSanitized: true, hiddenText: hidden, sanitizationTable: LEGACY, intermediateConfig: { security_policies: [] } };
+    convert();
+  });
+
+  it.each([['Parse', parse], ['Sanitize', async () => render(useConfig).handleSanitize()]])('refuses %s of its edited hidden text and changes nothing', async (_, step) => {
+    paste(`${hidden}\n`);
+    const { intermediateConfig } = store.state.config;
+    await step();
+    expect(store.ui.find(action => action.field === 'error').value).toMatch(/earlier version.*original configuration/);
+    expect(store.state.config.sanitizationTable).toBe(LEGACY);
+    expect(store.state.config.intermediateConfig).toBe(intermediateConfig);
+    expect(store.state.conv.srxOutput).not.toBeNull();
+    expect(exported().problem).toMatch(/earlier version/);
+  });
+
+  it('parses its pasted original normally', async () => {
+    paste(line('192.168.7.7'));
+    await parse();
+    convert();
+    expect(exported()).toMatchObject({ problem: null, text: line('192.168.7.7') });
   });
 });
 
@@ -112,14 +221,12 @@ describe('merge mode', () => {
   it('parsing an already hidden slot again keeps its originals', async () => {
     await merging();
     const before = store.state.merge.configSlots[0];
+    store.state.merge = merge.mergeReducer(store.state.merge, { type: 'UPDATE_SLOT', index: 0, slot: { interfaceMappings: {} } });
+    expect(store.state.merge.configSlots[0].isSanitized).toBe(false);
     await appProp('onParseSlot')(0);
     const after = store.state.merge.configSlots[0];
     expect(after.configText).toBe(before.configText);
     expect(after.sanitizationTable).toEqual(before.sanitizationTable);
-    // Edited, so no longer marked as hidden: the originals survive all the same.
-    store.state.merge = merge.mergeReducer(store.state.merge, { type: 'UPDATE_SLOT', index: 0, slot: { configText: `${after.configText}\n` } });
-    await appProp('onParseSlot')(0);
-    expect(store.state.merge.configSlots[0].sanitizationTable.map(entry => entry.original)).toContain('10.1.1.5');
   });
 
   it.each([

@@ -29,12 +29,14 @@ All notable changes to this project will be documented in this file.
   declared network or range as one block, so containment and host bits survive
   conversion. A supernet's contents are repositioned inside it.
 - Output generated before the config was changed could be restored with the
-  new config's addresses. The output is now dropped when a config is parsed or
-  hidden again, a merge slot is parsed or removed, or merge mode changes.
-  Parsing hidden text again keeps the original addresses.
+  new config's addresses. The output is now dropped when a config is parsed,
+  changed text is sanitized, a merge slot is parsed or removed, or merge mode
+  changes. Parsing or sanitizing unchanged hidden text keeps its originals.
+  Edited hidden text, or hidden text from elsewhere, is treated as new: its
+  placeholders are reported as unrestored.
 - A project saved by an earlier version is recognised: exports warn that its
   addresses can be wrong and Push to device refuses. Parse the original
-  configuration again.
+  configuration again; its edited hidden text is refused.
 - The Rollback Plan tab's Copy and Download restore addresses too.
 - **New warning.** When a placeholder cannot be restored exactly (a mask the
   sanitizer did not see, a project loaded without its restore table, a
