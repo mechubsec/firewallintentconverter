@@ -78,6 +78,8 @@ const ROOT_SYSTEM_SERVICE_LINE = /^set system services (ssh( port \d+)?$|web-man
 export function convertToSrxSetCommands(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
+  // A parser may supply default SRX ports for source names; the user's mappings win.
+  interfaceMappings = { ...config.metadata?.default_interface_mappings, ...interfaceMappings };
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
   }

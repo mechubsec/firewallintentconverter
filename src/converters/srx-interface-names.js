@@ -105,13 +105,6 @@ export function mapInterfaceName(panosIface, interfaceMappings = {}) {
     return `ge-0/0/${basePort + idx}.${u}`;
   }
 
-  // OPNsense (FreeBSD drivers): vtnet1 → ge-0/0/1.0, ix0 → xe-0/0/0.0
-  const bsd = panosIface.match(/^(vtnet|igb|igc|em|re|vmx|hn|bge|xn|ix|ixl|ice|ax|cxl|mce)(\d+)(\.(\d+))?$/);
-  if (bsd) {
-    const media = ['ix', 'ixl', 'ice', 'ax', 'cxl', 'mce'].includes(bsd[1]) ? 'xe' : 'ge';
-    return `${media}-0/0/${bsd[2]}.${bsd[4] || '0'}`;
-  }
-
   // Cisco: Tunnel interfaces → st0.N
   const tunnelMatch = panosIface.match(/^tunnel(\d+)(\.(\d+))?$/i);
   if (tunnelMatch) {

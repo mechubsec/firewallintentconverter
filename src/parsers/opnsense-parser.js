@@ -17,7 +17,6 @@
 
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { ensureArray, createWarning, detectIpVersion, detectVendor, buildStaticNatFields } from './parser-utils.js';
-import { mapInterfaceName } from '../converters/srx-interface-names.js';
 
 const xmlParser = new XMLParser({
   parseTagValue: false,
@@ -33,6 +32,8 @@ const IPV6 = /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:\/(?:12[0-8]|1[01]\d|[1-9]
 const FQDN = /^(?=.{1,253}$)(?=.*[a-z])[a-z0-9_-]+(?:\.[a-z0-9_-]+)+\.?$/i;
 const BUILTIN_GROUPS = new Set(['openvpn', 'wireguard', 'enc0', 'ipsec']);
 const MAX_ALIAS_DEPTH = 32;
+const BSD_DEVICE = /^(vtnet|igb|igc|em|re|vmx|hn|bge|xn|ix|ixl|ice|ax|cxl|mce)(\d+)$/;
+const FAST_DRIVERS = new Set(['ix', 'ixl', 'ice', 'ax', 'cxl', 'mce']);
 const STATE_LIMITS = ['max', 'max-src-conn', 'max-src-nodes', 'max-src-states', 'max-src-conn-rate', 'max-src-conn-rates', 'overload'];
 // A Map, so an action such as "constructor" cannot reach an object prototype.
 const ACTIONS = new Map([['pass', 'allow'], ['block', 'deny'], ['reject', 'reset-both']]);
@@ -115,7 +116,6 @@ function networkOf(address, bits) {
 function parseInterfaces(root, context) {
   const vlans = new Map(nodes(root.vlans?.vlan).map((vlan) => [text(vlan.vlanif), vlan]));
   const gatewayInterfaces = new Set(context.gateways.map((gateway) => gateway.interface));
-  const srxNames = new Map();
 
   for (const [key, node] of Object.entries(root.interfaces || {})) {
     if (!node || typeof node !== 'object' || text(node.type) === 'group' || key === 'lo0') continue;
@@ -147,12 +147,6 @@ function parseInterfaces(root, context) {
     context.zones.push({ name: key, description: oneLine(node.descr), interfaces: enabled && entry.name ? [entry.name] : [] });
     if (!enabled || !entry.name) continue;
 
-    const srxName = mapInterfaceName(entry.name);
-    if (srxNames.has(srxName)) {
-      context.warn(`interfaces/${key}`, `Interfaces "${srxNames.get(srxName)}" and "${key}" both map to ${srxName} by default.`,
-        'Assign distinct SRX ports in the interface mapper before using the output.');
-    }
-    srxNames.set(srxName, key);
     context.intermediateInterfaces.push({
       name: entry.name,
       ip: entry.ip,
@@ -166,6 +160,36 @@ function parseInterfaces(root, context) {
       speed: '',
     });
   }
+}
+
+/**
+ * Default SRX ports for FreeBSD device names (vtnet1 -> ge-0/0/1, ix0 -> xe-0/0/0).
+ * A device whose unit number is taken gets the next free port.
+ */
+function defaultInterfaceMappings(context) {
+  const devices = unique(context.intermediateInterfaces.map((iface) => iface.name.split('.')[0]))
+    .map((device) => ({ device, match: device.match(BSD_DEVICE) }))
+    .filter(({ match }) => match)
+    .map(({ device, match }) => ({ device, media: FAST_DRIVERS.has(match[1]) ? 'xe' : 'ge', unit: Number(match[2]) }));
+  const mappings = {};
+  const taken = new Set();
+  const assign = ({ device, media }, port) => {
+    mappings[device] = `${media}-0/0/${port}`;
+    taken.add(mappings[device]);
+  };
+  const displaced = devices.filter((entry) => {
+    if (taken.has(`${entry.media}-0/0/${entry.unit}`)) return true;
+    assign(entry, entry.unit);
+    return false;
+  });
+  for (const entry of displaced) {
+    let port = 0;
+    while (taken.has(`${entry.media}-0/0/${port}`)) port += 1;
+    assign(entry, port);
+    context.warn(`interfaces/${entry.device}`, `Interface ${entry.device} maps to ${mappings[entry.device]} by default because its own port number is taken.`,
+      'Check the SRX ports in the interface mapper.');
+  }
+  return mappings;
 }
 
 /** Interface groups: name -> { members, sequence }. Built-in VPN groups become their own zone. */
@@ -1236,6 +1260,7 @@ export function parseOpnsenseConfig(configText) {
     vwire_pairs: [],
     metadata: {
       source_vendor: 'opnsense',
+      default_interface_mappings: defaultInterfaceMappings(context),
       source_version: '',
       export_date: new Date().toISOString(),
       rule_count: securityPolicies.length,

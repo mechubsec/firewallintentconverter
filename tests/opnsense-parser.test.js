@@ -235,9 +235,23 @@ describe('secrets', () => {
 });
 
 describe('interfaces, routes and leftovers', () => {
-  it('maps BSD device names', () => {
-    expect(mapInterfaceName('vtnet1')).toBe('ge-0/0/1.0');
-    expect(mapInterfaceName('ix0.100')).toBe('xe-0/0/0.100');
+  const devices = (names) => `<interfaces>${names.map((device, index) => `<opt${index}><enable>1</enable><if>${device}</if><ipaddr>192.0.2.${index * 4 + 1}</ipaddr><subnet>30</subnet></opt${index}>`).join('')}</interfaces>`;
+
+  it('maps BSD device names to distinct SRX ports, for OPNsense only', () => {
+    const result = parse({ interfaces: devices(['em0', 'igb0', 're1', 'ix0']) });
+    expect(result.intermediateConfig.metadata.default_interface_mappings)
+      .toEqual({ em0: 'ge-0/0/0', re1: 'ge-0/0/1', ix0: 'xe-0/0/0', igb0: 'ge-0/0/2' });
+    const set = setOutput(result).join('\n');
+    for (const port of ['ge-0/0/0', 'ge-0/0/1', 'ge-0/0/2', 'xe-0/0/0']) expect(set).toMatch(new RegExp(`set interfaces ${port} unit 0 family inet address`));
+    for (const device of ['vtnet1', 'em0', 'igb0', 're1', 'ix0', 'bge0']) expect(mapInterfaceName(device)).toBe(device);
+  });
+
+  it('lets a user mapping override the default port, VLAN units included', () => {
+    const interfaces = devices(['vtnet1_vlan5']);
+    const result = parse({ interfaces, extra: '<vlans><vlan><if>vtnet1</if><tag>5</tag><vlanif>vtnet1_vlan5</vlanif></vlan></vlans>' });
+    expect(setOutput(result).join('\n')).toContain('ge-0/0/1 unit 5');
+    const mapped = convertToSrxSetCommands(structuredClone(result.intermediateConfig), { vtnet1: 'ge-0/0/7' }, null, {}).commands;
+    expect(mapped.join('\n')).toContain('ge-0/0/7 unit 5');
   });
 
   it('converts static routes and the default gateway, and lists what is not converted', () => {
