@@ -178,9 +178,10 @@ const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopbac
  * Sanitize sensitive data in a firewall configuration string.
  * Supports PAN-OS XML, FortiGate, Cisco ASA, Juniper SRX, and generic formats.
  * @param {string} configText - Raw configuration text.
+ * @param {Array<Array<object>>} [otherTables] - Tables of other merge slots: nothing in them is reused.
  * @returns {{ sanitizedText: string, replacements: Array, stats: Object }}
  */
-export function sanitizeConfig(configText) {
+export function sanitizeConfig(configText, otherTables = []) {
   if (!configText || typeof configText !== 'string') {
     throw new Error('configText is required and must be a string');
   }
@@ -200,6 +201,12 @@ export function sanitizeConfig(configText) {
     device_hostname: 0, domain: 0, zone: 0, object: 0,
     email: 0, url: 0, description: 0, interface: 0,
   };
+
+  // Name placeholders continue after those of other merge slots.
+  for (const { type, placeholder } of otherTables.flat()) {
+    if (type !== 'zone' && type !== 'object' && type !== 'interface') continue;
+    counter[type] = Math.max(counter[type], Number(placeholder.slice(placeholder.lastIndexOf('-') + 1)) + 1);
+  }
 
   // Deterministic maps — same input always gets the same placeholder.
   const domainMap = new Map();
@@ -597,7 +604,7 @@ export function sanitizeConfig(configText) {
   // PASS 14-16: IPv4 and IPv6 addresses (see address-map.js)
   // ==========================================================================
 
-  const addresses = replaceAddresses(sanitized);
+  const addresses = replaceAddresses(sanitized, otherTables);
   sanitized = addresses.text;
   for (const entry of addresses.replacements) replacements.push(entry);
 

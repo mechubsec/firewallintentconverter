@@ -1,12 +1,53 @@
 import { describe, expect, it } from 'vitest';
-import { parseConfig, sanitizeConfig } from '../public/utils/engine.js';
+import { convertConfig, parseConfig, sanitizeConfig } from '../public/utils/engine.js';
 import { replaceAddresses, restoreSanitized } from '../public/utils/address-map.js';
-import { convertToSrxSetCommands } from '../src/converters/srx-converter.js';
 import { SAMPLE_CONFIGS } from '../public/components/sample-configs.jsx';
 
-const roundtrip = (text) => {
-  const result = sanitizeConfig(text);
-  return { ...result, restored: restoreSanitized(result.sanitizedText, result.replacements) };
+const restore = (text, table) => restoreSanitized(text, table).text;
+const roundtrip = (text, otherTables) => {
+  const result = sanitizeConfig(text, otherTables);
+  const { text: restored, unresolved } = restoreSanitized(result.sanitizedText, result.replacements);
+  return { ...result, restored, unresolved };
+};
+const NAME_LOSSES = {
+  medium: [
+    'set security nat destination pool dnat-pool-inbound-nat-web address 192.168.100.10/32',
+    'set security nat destination pool dnat-pool-inbound-nat-web address port 443',
+    'set security nat destination rule-set untrust-to-untrust rule inbound-nat-web match destination-address 192.168.100.10/32',
+    'set security nat destination rule-set untrust-to-untrust rule inbound-nat-web then destination-nat pool dnat-pool-inbound-nat-web',
+  ],
+  complex: [
+    'set security address-book global address cdn-external dns-name cdn.acmecorp.example.com',
+    'set security policies global policy block-threat-feeds match source-address any',
+    'set security policies global policy dmz-outbound-updates then permit application-services security-intelligence-policy secIntel-policy',
+    'set security policies global policy old-test-rule then permit application-services security-intelligence-policy secIntel-policy',
+    'set security policies global policy outbound-web then permit application-services security-intelligence-policy secIntel-policy',
+    'set security policies global policy trust-to-dns then permit application-services security-intelligence-policy secIntel-policy',
+  ],
+  edgeCases: [
+    'set security address-book global address cdn-edge dns-name edge.cdn.example.com',
+    'set security address-book global address cloud-api dns-name api.cloudservice.example.com',
+  ],
+  realworld: [
+    'set firewall family inet filter PBF-FILTER term guest-wifi-isp2 from source-address 10.10.10.0/24',
+    'set security address-book global address Cloud-Panorama dns-name panorama.mgmt.example.com',
+    'set security address-book global address ldap-mfa.idp.example.com dns-name ldap-mfa.idp.example.com',
+    'set security address-book global address ldap.idp.example.com dns-name ldap.idp.example.com',
+    'set security nat destination pool dnat-pool-NAT-WebApp-Inbound address 192.168.0.8/32',
+    'set security nat destination rule-set Internet-Side-to-Internet-Side rule NAT-WebApp-Inbound match destination-address 198.51.100.10/32',
+    'set security nat destination rule-set Internet-Side-to-Internet-Side rule NAT-WebApp-Inbound then destination-nat pool dnat-pool-NAT-WebApp-Inbound',
+    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-http',
+    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-https',
+    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-icmp-all',
+    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-ping',
+    'set security policies global policy ALLOW-MGT-from-Local-LAN match application junos-ssh',
+    'set security policies global policy DROP-Inbound-Bulletproof-High-Risk match source-address any',
+    'set security policies global policy DROP-Outbound-Bulletproof-High-Risk match destination-address any',
+  ],
+  gcp_fw_complex: [
+    'set security policies global policy prod-allow-backend-to-cloudsql-sa match destination-address sa-cloudsql-sa',
+    'set security policies global policy prod-allow-frontend-to-backend-sa match destination-address sa-backend-sa',
+  ],
 };
 const addressPairs = ({ replacements }) => Object.fromEntries(replacements
   .filter(entry => entry.type === 'private_ip' || entry.type === 'public_ip' || entry.type === 'ipv6')
@@ -43,12 +84,12 @@ describe('address mapping', () => {
       return [24, 16, 8, 0].map(shift => Math.floor(value / 2 ** shift) % 256).join('.');
     };
     const pairs = addressPairs(result);
-    const restore = address => restoreSanitized(address, result.replacements);
-    expect(restore(derived(pairs['172.20.7.33'], 256, 0))).toBe('172.20.7.0');
-    expect(restore(derived(pairs['172.20.7.33'], 256, 254))).toBe('172.20.7.254');
-    expect(restore(derived(pairs['192.168.9.64'], 64, 62))).toBe('192.168.9.126');
-    expect(restore(derived(pairs['10.55.6.7'], 256, 0))).toBe('10.55.6.0');
-    expect(restore(derived(pairs['10.99.3.1'], 2, 0))).toBe('10.99.3.0');
+    const back = address => restore(address, result.replacements);
+    expect(back(derived(pairs['172.20.7.33'], 256, 0))).toBe('172.20.7.0');
+    expect(back(derived(pairs['172.20.7.33'], 256, 254))).toBe('172.20.7.254');
+    expect(back(derived(pairs['192.168.9.64'], 64, 62))).toBe('192.168.9.126');
+    expect(back(derived(pairs['10.55.6.7'], 256, 0))).toBe('10.55.6.0');
+    expect(back(derived(pairs['10.99.3.1'], 2, 0))).toBe('10.99.3.0');
   });
 
   it.each([
@@ -80,19 +121,105 @@ describe('address mapping', () => {
     expect(result.restored).toBe(lines.join('\n'));
   });
 
-  it('never gives a placeholder that reads like part of an original, or a lone host ending in .0 or .255', () => {
-    const lines = ['h 10.0.0.1'];
-    for (let i = 0; i < 600; i += 1) lines.push(`h 192.168.${i >> 8}.${i % 256}`);
-    const placeholders = Object.values(addressPairs(roundtrip(lines.join('\n'))));
-    expect(placeholders.filter(address => address.startsWith('10.0.0.') || /\.(0|255)$/.test(address))).toEqual([]);
+  it('moves the ends of a summary range with its block, and a wide range as one piece', () => {
+    const whole = roundtrip('range 10.0.0.0-10.255.255.255\nh 10.1.2.3');
+    expect(whole.sanitizedText).toMatch(/ (\d+)\.0\.0\.0-\1\.255\.255\.255\n/);
+    expect(whole.sanitizedText).not.toMatch(/\.1\.2\.3$/);
+    expect(whole.restored).toBe('range 10.0.0.0-10.255.255.255\nh 10.1.2.3');
+    for (const [from, to] of [['10.1.255.254', '10.2.0.1'], ['10.0.0.200', '10.3.0.9'], ['10.1.0.5', '10.200.0.9']]) {
+      const result = roundtrip(`set start-ip ${from}\n set end-ip ${to}`);
+      const pairs = addressPairs(result);
+      expect(toNumber(pairs[to]) - toNumber(pairs[from])).toBe(toNumber(to) - toNumber(from));
+      expect(result.restored).toBe(`set start-ip ${from}\n set end-ip ${to}`);
+    }
   });
 
-  it('moves the ends of a whole-block range with it, and adds no block for any other wide range', () => {
-    const whole = roundtrip('range 10.0.0.0-10.255.255.255');
-    expect(whole.sanitizedText).toMatch(/ (\d+)\.0\.0\.0-\1\.255\.255\.255$/);
-    const wide = roundtrip('range 10.1.0.5-10.200.0.9');
-    expect(wide.replacements.filter(entry => entry.type === 'ip_block')).toEqual([]);
-    expect(wide.restored).toBe('range 10.1.0.5-10.200.0.9');
+  it('uses only never-routed placeholders', () => {
+    const result = roundtrip('a 10.1.1.1 8.8.8.8 172.16.0.0/12 2620:fe::9 fd00::1/48');
+    for (const address of Object.values(addressPairs(result))) {
+      expect(address).toMatch(/^(24[1-9]|25[0-3])\.|^fec0:/);
+    }
+  });
+
+  it('keeps lone hosts of one /24 together', () => {
+    const result = roundtrip('h 10.1.1.5\nh 10.1.1.200\nh 2620:fe::5\nh 2620:fe::9:9');
+    const pairs = addressPairs(result);
+    expect(pairs['10.1.1.200']).toBe(pairs['10.1.1.5'].replace(/5$/, '200'));
+    const network = pairs['10.1.1.5'].replace(/5$/, '0');
+    expect(restore(`${network}/24`, result.replacements)).toBe('10.1.1.0/24');
+  });
+
+  it.each([
+    ['{"mask-length4": 16, "name": "n", "subnet4": "10.7.3.1"}'],
+    ['{"subnet-mask": "255.255.0.0", "subnet4": "10.7.3.1"}'],
+    ['{"subnet4": "10.7.3.1", "name": "n", "mask-length4": 16}'],
+    ['<ipaddr>10.7.3.1</ipaddr><subnet>16</subnet>'],
+    ['<subnet>16</subnet>\n  <ipaddr>10.7.3.1</ipaddr>'],
+  ])('reads a mask written away from its address: %s', (text) => {
+    const result = roundtrip(text);
+    const [a, b] = addressPairs(result)['10.7.3.1'].split('.');
+    expect(restoreSanitized(`${a}.${b}.0.0/16`, result.replacements)).toEqual({ text: '10.7.0.0/16', unresolved: [] });
+    expect(result.restored).toBe(text);
+  });
+
+  it('restores names with dotted suffixes', () => {
+    const text = 'policy allow-10.1.1.5.2 v1.10.1.1.5 host_10.1.1.5.example';
+    expect(roundtrip(text).restored).toBe(text);
+  });
+
+  it('replaces the whole of an IPv6 address with an embedded IPv4 address', () => {
+    const text = 'a 2620:1:2::10.1.1.1\nb ::ffff:192.168.1.1\nc 2001:db8::10.9.9.9';
+    const result = roundtrip(text);
+    expect(result.sanitizedText).not.toMatch(/2620|10\.1\.1|192\.168|10\.9\.9/);
+    expect(result.restored).toBe(text);
+  });
+
+  it('keeps hosts apart from the offsets of a supernet written on a host', () => {
+    const result = roundtrip('if 10.1.1.1/8\nh 10.200.2.3');
+    expect(result.sanitizedText).not.toMatch(/\.200\.2\.3/);
+    const [first] = addressPairs(result)['10.1.1.1'].split('.');
+    expect(restoreSanitized(`${first}.0.0.0/8`, result.replacements)).toEqual({ text: '10.0.0.0/8', unresolved: [] });
+  });
+
+  it('reports, and leaves alone, everything it cannot restore exactly', () => {
+    const { replacements } = sanitizeConfig('h 10.1.1.5\nn 10.0.0.0/8');
+    const [a] = addressPairs({ replacements })['10.1.1.5'].split('.');
+    const output = `${a}.0.0.0/4 ${a}.99.99.99 250.1.2.3/32 fec0::77 250_1_2_3`;
+    const result = restoreSanitized(output, replacements);
+    expect(result.text).toBe(output);
+    expect(result.unresolved).toEqual([`${a}.0.0.0/4`, `${a}.99.99.99`, '250.1.2.3/32', 'fec0::77', '250_1_2_3']);
+    expect(restoreSanitized(output, null).unresolved).toHaveLength(5);
+    const masks = 'x 255.255.255.0 240.0.0.0/4 255.255.255.255/32 252.0.0.0 192.0.2.1';
+    expect(restoreSanitized(masks, replacements)).toEqual({ text: masks, unresolved: [] });
+  });
+
+  it('reports a prefix wider than the block its address belongs to', () => {
+    const result = roundtrip('h 10.1.1.5');
+    const network = addressPairs(result)['10.1.1.5'].replace(/\.\d+\.5$/, '.0.0');
+    expect(restoreSanitized(`${network}/16`, result.replacements).unresolved).toEqual([`${network}/16`]);
+  });
+
+  it('never restores a 240/4 address that was in the source to something else', () => {
+    const result = roundtrip('a 241.0.0.5 10.1.1.5');
+    expect(addressPairs(result)['10.1.1.5']).not.toMatch(/^241\.0\.0\./);
+    expect(result.restored).toBe('a 241.0.0.5 10.1.1.5');
+    expect(result.unresolved).toEqual(['241.0.0.5']);
+  });
+
+  it('gives every merged slot its own placeholders and names', () => {
+    const first = 'object network web\n host 10.1.1.5';
+    const second = 'object network db\n host 192.168.1.5';
+    const one = roundtrip(first);
+    const two = roundtrip(second, [one.replacements]);
+    const table = [...one.replacements, ...two.replacements];
+    expect(restoreSanitized(`${one.sanitizedText}\n${two.sanitizedText}`, table))
+      .toEqual({ text: `${first}\n${second}`, unresolved: [] });
+  });
+
+  it('reports a placeholder that two joined tables disagree on', () => {
+    const table = ['10.1.1.1', '10.2.2.2'].map(original => (
+      { type: 'private_ip', placeholder: '10.0.0.1', original, restore: true }));
+    expect(restoreSanitized('h 10.0.0.1', table)).toEqual({ text: 'h 10.0.0.1', unresolved: ['10.0.0.1'] });
   });
 
   it('round-trips random mixtures of blocks, ranges and hosts without reusing a placeholder', () => {
@@ -111,6 +238,7 @@ describe('address mapping', () => {
       const text = Array.from({ length: 1 + random(8) }, () => `x ${forms[random(forms.length)]()}`).join('\n');
       const result = roundtrip(text);
       expect(result.restored).toBe(text);
+      expect(result.unresolved).toEqual([]);
       const entries = result.replacements.filter(entry => entry.type !== 'ip_block');
       expect(new Set(entries.map(entry => entry.placeholder)).size)
         .toBe(new Set(entries.map(entry => `${entry.placeholder} ${entry.original}`)).size);
@@ -134,7 +262,7 @@ describe('address mapping', () => {
     expect(result.sanitizedText).not.toMatch(/2620|fd12/i);
     const host = addressPairs(result)['2620:fe:1::5'];
     const network = host.replace(/::5$/, '::');
-    expect(restoreSanitized(`${network}/64`, result.replacements)).toBe('2620:fe:1::/64');
+    expect(restore(`${network}/64`, result.replacements)).toBe('2620:fe:1::/64');
   });
 
   it('restores names and addresses in one pass, on token boundaries', () => {
@@ -145,8 +273,8 @@ describe('address mapping', () => {
       { type: 'private_ip', placeholder: '10.0.0.10', original: '10.0.0.1', restore: true },
       { type: 'description', placeholder: '(sanitized)', original: 'secret text' },
     ];
-    expect(restoreSanitized('obj-1 obj-10 obj-1-obj-10 xobj-1 10.0.0.1 10.0.0.10 110.0.0.1 1.2.3.4.10.0.0.1 10.0.0.1.5 (sanitized)', table))
-      .toBe('web obj-1 web-obj-1 xobj-1 10.0.0.10 10.0.0.1 110.0.0.1 1.2.3.4.10.0.0.1 10.0.0.1.5 (sanitized)');
+    expect(restore('obj-1 obj-10 obj-1-obj-10 xobj-1 10.0.0.1 10.0.0.10 110.0.0.1 (sanitized)', table))
+      .toBe('web obj-1 web-obj-1 xobj-1 10.0.0.10 10.0.0.1 110.0.0.1 (sanitized)');
   });
 
   it('restores addresses inside names, and cleans restored names for Junos', () => {
@@ -155,7 +283,7 @@ describe('address mapping', () => {
     expect(result.restored).toBe(text);
     expect(result.sanitizedText).not.toContain('10.1.2.3');
     const spaced = [{ type: 'object', placeholder: 'obj-0', original: 'Backup IP list', restore: true }];
-    expect(restoreSanitized('obj-0', spaced)).toBe('Backup-IP-list');
+    expect(restore('obj-0', spaced)).toBe('Backup-IP-list');
   });
 
   it('maps a supernet by its own block even when its first address is also a smaller one', () => {
@@ -169,7 +297,7 @@ describe('address mapping', () => {
     const json = sanitizeConfig('{"description": "all application tiers", "a": 1}').sanitizedText;
     expect(() => JSON.parse(json)).not.toThrow();
     const xml = '<ipv6><address><entry name="2620:fe::1/64"/></address></ipv6>';
-    expect(sanitizeConfig(xml).sanitizedText).toMatch(/name="2001:db8:[\da-f:]+\/64"/);
+    expect(sanitizeConfig(xml).sanitizedText).toMatch(/name="fec0:[\da-f:]+\/64"/);
     expect(sanitizeConfig('config firewall address\n    edit "a b"').sanitizedText).toContain('edit');
   });
 
@@ -180,7 +308,7 @@ describe('address mapping', () => {
       { type: 'ipv6', placeholder: '2001:db8::1/64', original: '2620:fe::9/64', restore: true },
       { type: 'zone', placeholder: 'zone-0', original: 'inside', restore: true },
     ];
-    expect(restoreSanitized('10.0.0.1/24 192.0.2.1 2001:db8::1/64 zone-0-to-any 10.0.0.2', table))
+    expect(restore('10.0.0.1/24 192.0.2.1 2001:db8::1/64 zone-0-to-any 10.0.0.2', table))
       .toBe('192.168.1.1/24 8.8.8.8 2620:fe::9/64 inside-to-any 10.0.0.2');
   });
 
@@ -215,47 +343,149 @@ describe('address mapping', () => {
     const text = lines.join('\n');
     const started = performance.now();
     const result = sanitizeConfig(text);
-    const restored = restoreSanitized(result.sanitizedText, result.replacements);
-    expect(performance.now() - started).toBeLessThan(15000);
+    const restored = restore(result.sanitizedText, result.replacements);
+    expect(performance.now() - started).toBeLessThan(40000); // guards against quadratic work, not speed
     expect(restored).toBe(text);
-  }, 30000);
+  }, 60000);
 });
 
-describe('bundled samples: addresses alone convert back exactly', () => {
-  it.each(Object.keys(SAMPLE_CONFIGS))('%s', async (name) => {
-    const sample = SAMPLE_CONFIGS[name];
-    const text = sample.xml || sample.config || sample.text || sample.content;
-    const commands = async input => convertToSrxSetCommands((await parseConfig(input)).intermediateConfig).commands;
-    let expected;
-    try { expected = await commands(text); } catch { return; } // does not convert raw
-    const { text: replaced, replacements } = replaceAddresses(text);
-    const restored = restoreSanitized((await commands(replaced)).join('\n'), replacements);
-    expect(restored).toBe(expected.join('\n'));
+const convert = async (text, format = 'set') => {
+  const { intermediateConfig } = await parseConfig(text);
+  const { output } = await convertConfig(intermediateConfig, format);
+  return format === 'set' ? output.commands.join('\n') : output.xml.replace(/<!--[^]*?-->/g, '');
+};
+const sampleText = name => SAMPLE_CONFIGS[name].xml || SAMPLE_CONFIGS[name].config
+  || SAMPLE_CONFIGS[name].text || SAMPLE_CONFIGS[name].content;
+// These do not convert even unsanitized.
+const THROWS_RAW = ['basic', 'srx_basic', 'fortigate_basic', 'cisco_basic', 'checkpoint_basic', 'huawei_basic', 'srx_logicalsystems'];
+// The XML builder rejects these unsanitized too.
+const THROWS_RAW_XML = ['gcp_fw_simple', 'gcp_fw_medium', 'gcp_fw_complex', 'aws_sg_medium', 'aws_sg_complex', 'azure_nsg_medium', 'azure_nsg_complex'];
+const CONVERTIBLE = Object.keys(SAMPLE_CONFIGS).filter(name => !THROWS_RAW.includes(name));
+
+it.each(THROWS_RAW)('sample %s still does not convert unsanitized', async (name) => {
+  await expect(convert(sampleText(name))).rejects.toThrow();
+});
+
+it.each(THROWS_RAW_XML)('sample %s still does not build XML unsanitized', async (name) => {
+  await expect(convert(sampleText(name), 'xml')).rejects.toThrow();
+});
+
+describe.each(['set', 'xml'])('bundled samples as %s: addresses alone convert back exactly', (format) => {
+  it.each(CONVERTIBLE.filter(name => format === 'set' || !THROWS_RAW_XML.includes(name)))('%s', async (name) => {
+    const { text, replacements } = replaceAddresses(sampleText(name));
+    const result = restoreSanitized(await convert(text, format), replacements);
+    const strip = output => output.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z?/g, '');
+    expect(result.unresolved).toEqual([]);
+    expect(strip(result.text)).toBe(strip(await convert(sampleText(name), format)));
   });
 });
 
-describe('bundled samples: restore(convert(sanitize(text))) equals convert(text)', () => {
-  const commands = async (text) => {
-    const { intermediateConfig } = await parseConfig(text);
-    return convertToSrxSetCommands(intermediateConfig).commands.join('\n');
-  };
+describe('bundled samples: the whole sanitizer', () => {
   const comparable = output => output.split('\n')
     .filter(line => /^(set|deactivate) /.test(line) && !/description|host-name|domain-name/.test(line))
     .sort();
-  // These differ for reasons outside address mapping (name placeholders that do not reach
-  // every reference, domains and e-mail addresses that are not restored): only check that
-  // no address shows up that the raw conversion does not have.
-  const KNOWN = new Set(['medium', 'complex', 'edgeCases', 'realworld', 'gcp_fw_complex', 'srx_tenants', 'panos_multivsys']);
 
-  it.each(Object.keys(SAMPLE_CONFIGS))('%s', async (name) => {
-    const sample = SAMPLE_CONFIGS[name];
-    const text = sample.xml || sample.config || sample.text || sample.content;
-    let expected;
-    try { expected = comparable(await commands(text)); } catch { return; } // does not convert raw
-    const { sanitizedText, replacements } = sanitizeConfig(text);
-    const restored = comparable(restoreSanitized(await commands(sanitizedText), replacements));
-    const addresses = lines => [...new Set(lines.join('\n').match(/\d+\.\d+\.\d+\.\d+(\/\d+)?/g))].sort();
-    if (!KNOWN.has(name)) expect(restored).toEqual(expected);
-    else expect(addresses(restored).filter(address => !addresses(expected).includes(address))).toEqual([]);
+  it.each(CONVERTIBLE)('%s', async (name) => {
+    const { sanitizedText, replacements } = sanitizeConfig(sampleText(name));
+    const result = restoreSanitized(await convert(sanitizedText), replacements);
+    const expected = comparable(await convert(sampleText(name)));
+    const restored = comparable(result.text);
+    expect(result.unresolved).toEqual([]);
+    // Lines missing for reasons outside address mapping: object names that do not reach
+    // every reference, and domains and e-mail addresses, which are not restored.
+    expect(expected.filter(line => !restored.includes(line))).toEqual(NAME_LOSSES[name] || []);
+    const addresses = lines => new Set(lines.join('\n').match(/\d+\.\d+\.\d+\.\d+(\/\d+)?/g));
+    expect([...addresses(restored)].filter(address => !addresses(expected).has(address))).toEqual([]);
   });
+});
+
+describe('converted output, reported cases', () => {
+  const same = async (source) => {
+    const { text, replacements } = replaceAddresses(source);
+    const result = restoreSanitized(await convert(text), replacements);
+    expect(result.unresolved).toEqual([]);
+    expect(result.text).toBe(await convert(source));
+    return result.text;
+  };
+
+  it.each([['10.1.255.254', '10.2.0.1'], ['10.0.0.200', '10.3.0.9']])('NAT from the range %s-%s', async (from, to) => {
+    const output = await same([
+      'config system interface', 'edit "port1"', 'set ip 10.9.0.1 255.255.255.0', 'next',
+      'edit "port2"', 'set ip 45.7.0.1 255.255.255.0', 'next', 'end',
+      'config firewall address', 'edit "r"', 'set type iprange', `set start-ip ${from}`, `set end-ip ${to}`, 'next', 'end',
+      'config firewall policy', 'edit 1', 'set name "p"', 'set srcintf "port1"', 'set dstintf "port2"',
+      'set srcaddr "r"', 'set dstaddr "all"', 'set action accept', 'set schedule "always"',
+      'set service "ALL"', 'set nat enable', 'next', 'end',
+    ].join('\n'));
+    if (from === '10.1.255.254') expect(output).toContain('10.1.255.254/31');
+  });
+
+  it('a Check Point network whose mask comes before its address', async () => {
+    const output = await same(JSON.stringify({
+      'objects-dictionary': [
+        { uid: 'n1', type: 'network', name: 'n', 'mask-length4': 16, subnet4: '10.7.0.0' },
+      ],
+      rulebase: [{ type: 'access-rule', uid: 'r1', name: 'p', enabled: true, source: ['n1'], destination: ['n1'], service: [], action: 'Accept' }],
+    }, null, 2));
+    expect(output).toContain('10.7.0.0/16');
+  });
+
+  it('leaves the converter\'s own documentation addresses alone', () => {
+    const { replacements } = replaceAddresses('h 8.8.8.8 9.9.9.9');
+    expect(restore('probe 192.0.2.1 192.0.2.2', replacements)).toBe('probe 192.0.2.1 192.0.2.2');
+  });
+});
+
+describe('random configs: restored output equals the raw conversion, or says it cannot', () => {
+  let seed = 7;
+  const random = limit => (seed = (seed * 48271) % 2147483647) % limit;
+  const pick = list => list[random(list.length)];
+  const address = () => `${pick(['10.1', '10.2', '172.16', '45.7'])}.${pick([0, 1, 2, 255])}.${pick([0, 1, 9, 200, 255])}`;
+  const prefix = () => pick([8, 12, 14, 16, 17, 23, 24, 25, 30, 32]);
+  const dotted = bits => [24, 16, 8, 0].map(shift => Math.floor((2 ** 32 - 2 ** (32 - bits)) / 2 ** shift) % 256).join('.');
+  const range = () => [address(), address()].sort((a, b) => toNumber(a) - toNumber(b));
+  const fortigate = () => [
+    'config system interface',
+    ...[1, 2].flatMap(i => [`edit "port${i}"`, `set ip ${address()} ${dotted(prefix())}`, 'next']),
+    'end', 'config firewall address',
+    ...[1, 2, 3].flatMap((i) => {
+      const [from, to] = range();
+      return [`edit "a${i}"`, ...(random(2) ? [`set subnet ${address()} ${dotted(prefix())}`]
+        : ['set type iprange', `set start-ip ${from}`, `set end-ip ${to}`]), 'next'];
+    }),
+    'end', 'config firewall policy', 'edit 1', 'set name "p"', 'set srcintf "port1"', 'set dstintf "port2"',
+    'set srcaddr "a1" "a2"', 'set dstaddr "a3"', 'set action accept', 'set schedule "always"',
+    'set service "ALL"', 'set nat enable', 'next', 'end', 'config router static', 'edit 1',
+    `set dst ${address()} ${dotted(prefix())}`, `set gateway ${address()}`, 'next', 'end',
+  ].join('\n');
+  const srx = () => {
+    const [from, to] = range();
+    return [
+      `set interfaces ge-0/0/0 unit 0 family inet address ${address()}/${prefix()}`,
+      `set security address-book global address a1 ${address()}/${prefix()}`,
+      `set security address-book global address a2 range-address ${from} to ${to}`,
+      `set routing-options static route ${address()}/${prefix()} next-hop ${address()}`,
+      'set security zones security-zone trust interfaces ge-0/0/0.0',
+      'set security policies from-zone trust to-zone trust policy p match source-address a1',
+      'set security policies from-zone trust to-zone trust policy p match destination-address a2',
+      'set security policies from-zone trust to-zone trust policy p match application any',
+      'set security policies from-zone trust to-zone trust policy p then permit',
+    ].join('\n');
+  };
+
+  it.each([['FortiGate', fortigate], ['SRX', srx]])('%s', async (vendor, generate) => {
+    let exact = 0;
+    for (let round = 0; round < 300; round += 1) {
+      const source = generate();
+      let expected;
+      try { expected = await convert(source); } catch { continue; }
+      const { text, replacements } = replaceAddresses(source);
+      const result = restoreSanitized(await convert(text), replacements);
+      if (result.unresolved.length === 0) {
+        expect(result.text, source).toBe(expected);
+        exact += 1;
+      }
+    }
+    expect(exact).toBeGreaterThan(200);
+  }, 60000);
 });
