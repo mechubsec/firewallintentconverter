@@ -9,6 +9,10 @@ and is untested against a real SonicWall export. Review its output; the list
 below covers the cases that are tested, not every SonicOS setting.
 
 ### Security
+- A rule with both an application and the FortiGate service `ALL` converted to
+  an active permit for application any. The application is now kept, and the
+  rule is deactivated when the application has no Junos equivalent. Re-export
+  FortiGate policies that set an `application-list` (#191).
 - SonicWall access rules are deactivated, with a warning, when they use
   included or excluded users, Geo-IP, country, Botnet, SaaS or IOC filters, a
   source port, a schedule, a missing or incomplete address or service (MAC and
