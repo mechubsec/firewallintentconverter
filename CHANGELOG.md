@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- OPNsense `config.xml` as a source (interfaces, aliases, services, filter
+  rules, NAT, static routes). Built from OPNsense source and synthetic data;
+  not checked against a real firewall.
+
+### Fixed
+- XML output was malformed when the address book held a dynamic, geography or
+  wildcard object.
+- `any-ipv4` and `any-ipv6` policy addresses are no longer reported as
+  undefined references.
+
 ## [1.4.1] - 2026-11-12
 
 ### Security

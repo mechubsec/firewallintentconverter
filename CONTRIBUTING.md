@@ -1,6 +1,6 @@
 # Contributing to firewallintentconverter
 
-Thanks for considering a contribution. firewallintentconverter is a browser-based tool that converts firewall and cloud security-group configurations (PAN-OS, Junos SRX, FortiGate, Cisco ASA/FTD, Check Point, SonicWall, Huawei USG, AWS Security Groups, Azure NSG, GCP Firewall Rules) into an intermediate format for review and conversion to Juniper SRX — a mechub project, part of the family of open-source, self-hosted network-security automation tooling. See [README.md](README.md) for what it does and [DESIGN.md](DESIGN.md) / [BUILD-PLAN-withoutLLM.md](BUILD-PLAN-withoutLLM.md) for how it's put together.
+Thanks for considering a contribution. firewallintentconverter is a browser-based tool that converts firewall and cloud security-group configurations (PAN-OS, Junos SRX, FortiGate, Cisco ASA/FTD, Check Point, SonicWall, Huawei USG, OPNsense, AWS Security Groups, Azure NSG, GCP Firewall Rules) into an intermediate format for review and conversion to Juniper SRX — a mechub project, part of the family of open-source, self-hosted network-security automation tooling. See [README.md](README.md) for what it does and [DESIGN.md](DESIGN.md) / [BUILD-PLAN-withoutLLM.md](BUILD-PLAN-withoutLLM.md) for how it's put together.
 
 ## Before you start
 
