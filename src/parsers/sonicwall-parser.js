@@ -1024,6 +1024,11 @@ function parseCliFormat(text, warnings) {
   const unfaithfulServices = new Set();
   const serviceObjects = parseCliServiceObjects(lines, warnings, unfaithfulServices);
   const serviceGroups = parseCliGroups(lines, 'service').map(({ name, members }) => ({ name, members, description: '' }));
+  for (const line of lines) {
+    if (!/^\s*route-policy\s/i.test(line)) continue;
+    warnings.push(createWarning('warning', 'route', `CLI route-policy line not converted: ${line.trim()}`,
+      'Add this route by hand'));
+  }
   const securityPolicies = parseCliAccessRules(lines, warnings);
   const natRules = parseCliNatPolicies(lines, serviceObjects, warnings);
   deactivateUnfaithfulRules(securityPolicies, {
@@ -1122,18 +1127,19 @@ function cliTokens(line) {
 function parseCliAddressObjects(lines, warnings) {
   const objects = [];
 
-  for (const line of lines) {
-    const [command, family, name, kind, first, second] = cliTokens(line).map(token => token.value);
-    // Group members have only three words
-    if (command?.toLowerCase() !== 'address-object' || !first) continue;
-    const type = kind.toLowerCase();
+  for (const words of cliDefinitions(lines, 'address-object')) {
+    const [, family = '', name] = words;
+    if (!name) continue;
+    const at = words.findIndex((word, index) => index > 2 && /^(host|network|range|domain)$/i.test(word));
+    const type = at < 0 ? '' : words[at].toLowerCase();
+    const [first, second] = at < 0 ? [] : words.slice(at + 1);
     const host = family.toLowerCase() === 'ipv6' ? '128' : '32';
     let value = '';
-    if (type === 'host') value = `${first}/${host}`;
-    else if (type === 'network' && first.includes('/')) value = first;
+    if (type === 'host' && first) value = `${first}/${host}`;
+    else if (type === 'network' && first?.includes('/')) value = first;
     else if (type === 'network' && second) value = `${first}/${swMaskToCidr(second.replace(/^\//, ''))}`;
     else if (type === 'range' && second) value = `${first}-${second}`;
-    else if (type === 'domain') value = first;
+    else if (type === 'domain' && first) value = first;
 
     if (!value || family.toLowerCase() === 'mac') {
       warnings.push(createWarning('warning', `address/${name}`,
@@ -1203,13 +1209,12 @@ function parseCliGroups(lines, kind) {
 function parseCliServiceObjects(lines, warnings, skipped) {
   const services = [];
 
-  for (const line of lines) {
-    const words = cliTokens(line).map(token => token.value);
-    // Group members have only two words
-    if (words[0]?.toLowerCase() !== 'service-object' || words.length < 3) continue;
+  for (const words of cliDefinitions(lines, 'service-object')) {
     const name = words[1];
-    const [protocol, begin, end] = words.slice(words[2].toLowerCase() === 'protocol' ? 3 : 2);
-    if (!/^(tcp|udp)$/i.test(protocol) || !/^\d+$/.test(begin) || !/^\d+$/.test(end)) {
+    if (!name) continue;
+    const at = words.findIndex((word, index) => index > 1 && /^(tcp|udp)$/i.test(word));
+    const [protocol, begin, end] = at < 0 ? [] : words.slice(at);
+    if (!protocol || !/^\d+$/.test(begin) || !/^\d+$/.test(end)) {
       skipped.add(name).add(mapAppToJunos(name) || name);
       warnings.push(createWarning('warning', `service/${name}`,
         `Service object "${name}" skipped: only TCP and UDP port ranges are read from CLI text`,
@@ -1228,15 +1233,17 @@ function parseCliServiceObjects(lines, warnings, skipped) {
   return services;
 }
 
-/** Sub-command words that may continue a rule or NAT block even without indentation. */
-const CLI_BLOCK_KEYWORDS = new Set([
-  'action', 'auto-rule', 'block', 'botnet-filter', 'comment', 'connection-limit', 'destination', 'dpi', 'dpi-ssl',
-  'enable', 'geo-ip-filter', 'logging', 'management', 'max-connections', 'name', 'no', 'priority', 'reflexive',
-  'schedule', 'service', 'source', 'translated-destination', 'translated-service', 'translated-source', 'users',
-  'uuid', 'inbound', 'outbound',
+/** Commands that open their own section; anything else unindented may still belong to the open block. */
+const CLI_TOP_LEVEL = new Set([
+  'access-rule', 'nat-policy', 'address-object', 'address-group', 'service-object', 'service-group', 'route-policy',
+  'zone', 'interface', 'hostname', 'firmware-version', 'model', 'serial-number', 'vpn', 'log', 'administration', 'snmp',
+  'ntp', 'user', 'high-availability', 'security-services', 'config', 'commit', 'end', 'cli',
 ]);
 
-/** Collects each `<command> ...` line with its sub-command lines, up to `exit` or the next top-level command. */
+/**
+ * Collects each `<command> ...` line with its sub-command lines, up to `exit` or the next top-level command.
+ * An unknown line stays in the block so the caller flags it; ending there would drop later match conditions.
+ */
 function cliBlocks(lines, command) {
   const blocks = [];
   let current = null;
@@ -1249,8 +1256,8 @@ function cliBlocks(lines, command) {
       blocks.push(current);
       continue;
     }
-    const belongs = current && (/^\s/.test(line) || CLI_BLOCK_KEYWORDS.has(first));
-    if (!belongs || first === 'exit') {
+    // "schedule" is also a rule setting, so it is deliberately not a top-level command
+    if (!current || first === 'exit' || (!/^\s/.test(line) && CLI_TOP_LEVEL.has(first))) {
       current = null;
       continue;
     }
@@ -1259,16 +1266,44 @@ function cliBlocks(lines, command) {
   return blocks;
 }
 
-/** Reads `any | original | name X | group X | <bare name>` from a word queue into the API's reference shape. */
+/**
+ * Returns each top-level `<command>` definition as words, joining block-form
+ * sub-commands (`host ...`, `tcp ...`) onto their opening line.
+ */
+function cliDefinitions(lines, command) {
+  const definitions = [];
+  let current = null;
+  for (const line of lines) {
+    const words = cliTokens(line).map(token => token.value);
+    if (words.length === 0) continue;
+    const first = words[0].toLowerCase();
+    const indented = /^\s/.test(line);
+    if (first === command && !indented) {
+      current = words;
+      definitions.push(current);
+      continue;
+    }
+    if (current && (indented || CLI_DEFINITION_KEYWORDS.has(first)) && first !== 'exit') {
+      for (const word of words) current.push(word);
+      continue;
+    }
+    current = null;
+  }
+  return definitions;
+}
+
+const CLI_DEFINITION_KEYWORDS = new Set(['host', 'network', 'range', 'domain', 'address', 'zone', 'uuid', 'tcp', 'udp']);
+
+/** Reads `any | original | name X | group X | <bare name>` from a reversed word stack into the API's reference shape. */
 function cliReference(words) {
-  const token = words.shift();
+  const token = words.pop();
   if (!token) return { missing: true };
   const keyword = token.quoted ? '' : token.value.toLowerCase();
   if (keyword === 'any') return { any: true };
   if (keyword === 'original') return { original: true };
-  if (keyword === 'name' || keyword === 'group') return { [keyword]: words.shift()?.value };
+  if (keyword === 'name' || keyword === 'group') return { [keyword]: words.pop()?.value };
   // Inline values: kept unrecognised so the rule is not converted as "any"
-  if (['host', 'network', 'range', 'fqdn', 'mac', 'protocol'].includes(keyword)) return { inline: words.splice(0) };
+  if (['host', 'network', 'range', 'fqdn', 'mac', 'protocol'].includes(keyword)) return { inline: words.splice(0).reverse() };
   return { name: token.value };
 }
 
@@ -1279,14 +1314,14 @@ const CLI_HARMLESS = new Set(['auto-rule', 'connection-limit', 'max-connections'
 function cliAccessRule(block) {
   const rule = { unrecognisedSettings: [] };
   for (const [lineIndex, line] of block.lines.entries()) {
-    const words = [...line];
+    const words = [...line].reverse();
     while (words.length > 0) {
-      const keyword = words.shift().value.toLowerCase();
-      const next = () => words.shift()?.value;
+      const keyword = words.pop().value.toLowerCase();
+      const next = () => words.pop()?.value;
       if (keyword === 'ipv4' || keyword === 'ipv6') rule.family = keyword;
       else if (['from', 'to', 'action', 'name', 'comment', 'uuid'].includes(keyword)) rule[keyword] = next();
       else if (keyword === 'source' || keyword === 'destination') {
-        if (!words[0]?.quoted && words[0]?.value.toLowerCase() === 'address') words.shift();
+        if (!words.at(-1)?.quoted && words.at(-1)?.value.toLowerCase() === 'address') words.pop();
         rule[keyword] = { ...rule[keyword], address: cliReference(words) };
       } else if (keyword === 'port') rule.source = { ...rule.source, port: cliReference(words) };
       else if (keyword === 'service') rule.service = cliReference(words);
@@ -1297,7 +1332,8 @@ function cliAccessRule(block) {
       } else if (keyword === 'schedule') rule.schedule = { name: next() };
       else if (keyword === 'users') {
         const list = next()?.toLowerCase();
-        const who = words.splice(0, words[0]?.value.match(/^(group|name)$/i) ? 2 : 1).map(token => token.value);
+        const count = /^(group|name)$/i.test(words.at(-1)?.value) ? 2 : 1;
+        const who = words.splice(-count).reverse().map(token => token.value);
         const value = who[0]?.toLowerCase();
         if (list !== 'included' && list !== 'excluded') rule.unrecognisedSettings.push('users');
         else if (value === 'all') rule.users = { ...rule.users, [list]: { all: true } };
@@ -1335,7 +1371,10 @@ function parseCliAccessRules(lines, warnings) {
   for (const block of cliBlocks(lines, 'access-rule')) {
     const rule = cliAccessRule(block);
     if (!rule.family || !rule.from || !rule.to || !rule.action) {
-      warnings.push(createWarning('warning', 'access-rule', `Could not parse access-rule line: ${block.header}`,
+      const blocksTraffic = /\baction\s+(deny|discard|drop)\b/i.test(block.header)
+        || /^(deny|discard|drop)$/i.test(rule.action || '');
+      const risk = blocksTraffic ? '. A later allow could now pass the traffic this deny blocked' : '';
+      warnings.push(createWarning('warning', 'access-rule', `Could not parse access-rule line: ${block.header}${risk}`,
         'Review this rule by hand; it was not converted'));
       continue;
     }
@@ -1362,17 +1401,17 @@ function parseCliNatPolicies(lines, serviceObjects, warnings) {
     let family = 'ipv4';
     let unknown = '';
     for (const line of block.lines) {
-      const words = [...line];
+      const words = [...line].reverse();
       while (words.length > 0) {
-        const keyword = words.shift().value.toLowerCase();
+        const keyword = words.pop().value.toLowerCase();
         const field = keyword.replace('original-', '');
         if (keyword === 'ipv4' || keyword === 'ipv6') family = keyword;
-        else if (['inbound', 'outbound', 'name', 'comment'].includes(keyword)) rule[keyword] = words.shift()?.value;
+        else if (['inbound', 'outbound', 'name', 'comment'].includes(keyword)) rule[keyword] = words.pop()?.value;
         else if (references.includes(field)) rule[field.replace('-', '_')] = cliReference(words);
         else if (keyword === 'enable') rule.enable = true;
         else if (keyword === 'reflexive') rule.reflexive = true;
         else if (keyword === 'no') {
-          if (words.shift()?.value.toLowerCase() === 'enable') rule.enable = false;
+          if (words.pop()?.value.toLowerCase() === 'enable') rule.enable = false;
         } else if (keyword === 'priority' || keyword === 'uuid') words.length = 0;
         else {
           unknown = keyword;
