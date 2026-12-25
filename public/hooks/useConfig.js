@@ -10,8 +10,10 @@ import { useConfigContext } from '../contexts/ConfigContext.jsx';
 import { useUIContext } from '../contexts/UIContext.jsx';
 import { useMergeContext } from '../contexts/MergeContext.jsx';
 import { useUndoContext } from '../contexts/UndoContext.jsx';
+import { useConversionContext } from '../contexts/ConversionContext.jsx';
 import useUndoRedo from './useUndoRedo.js';
-import { parseConfig, sanitizeConfig } from '../utils/engine.js';
+import { parseConfig, hideConfig } from '../utils/engine.js';
+import { hiddenTextRefusal } from '../utils/address-map.js';
 
 // ---------------------------------------------------------------------------
 // Helper: stable rule identity key
@@ -29,6 +31,7 @@ export default function useConfig() {
   const { state: mergeState, dispatch: mergeDispatch } = useMergeContext();
   const { pushSnapshot } = useUndoRedo();
   const { dispatch: undoDispatch } = useUndoContext();
+  const { dispatch: convDispatch } = useConversionContext();
 
   // -----------------------------------------------------------------------
   // updateConfig — wraps config dispatch with merge mode awareness
@@ -61,7 +64,13 @@ export default function useConfig() {
     uiDispatch({ type: 'CLEAR_ERROR' });
 
     try {
-      const data = sanitizeConfig(configState.configText);
+      const data = hideConfig(configState.configText, configState);
+      // A new mapping orphans the parsed config and its output: both hold the old placeholders
+      if (!data.reused) {
+        undoDispatch({ type: 'CLEAR' });
+        convDispatch({ type: 'CLEAR_OUTPUT' });
+        configDispatch({ type: 'SET_PARSE_RESULT', intermediateConfig: null, warnings: [], parseStats: null, preserveSanitization: true });
+      }
       configDispatch({
         type: 'SET_SANITIZATION_RESULT',
         configText: data.sanitizedText,
@@ -72,7 +81,7 @@ export default function useConfig() {
     } finally {
       uiDispatch({ type: 'SET_LOADING', isLoading: false });
     }
-  }, [configState.configText, configDispatch, uiDispatch]);
+  }, [configState.configText, configState.hiddenText, configState.sanitizationTable, undoDispatch, configDispatch, convDispatch, uiDispatch]);
 
   // -----------------------------------------------------------------------
   // handleConfigChange — update configText, reset sanitization if needed
@@ -81,7 +90,6 @@ export default function useConfig() {
     configDispatch({ type: 'SET_FIELD', field: 'configText', value: text });
     if (configState.isSanitized) {
       configDispatch({ type: 'SET_FIELD', field: 'isSanitized', value: false });
-      configDispatch({ type: 'SET_FIELD', field: 'sanitizationTable', value: null });
       uiDispatch({ type: 'SET_FIELD', field: 'llmWarningDismissed', value: false });
     }
   }, [configState.isSanitized, configDispatch, uiDispatch]);
@@ -93,12 +101,20 @@ export default function useConfig() {
   const handleParse = useCallback(async (selectedVendorHint, overrideText) => {
     const rawText = overrideText || configState.configText;
     if (!rawText.trim()) return;
+    // Refused before anything is reset: the loaded project stays as it is
+    const refusal = hiddenTextRefusal(rawText, configState);
+    if (refusal) {
+      uiDispatch({ type: 'SET_FIELD', field: 'error', value: `Parse error: ${refusal}` });
+      return;
+    }
 
     uiDispatch({ type: 'SET_LOADING', isLoading: true, message: 'Sanitizing & parsing configuration...' });
     uiDispatch({ type: 'CLEAR_ERROR' });
 
     // Old snapshots belong to the config being replaced; Ctrl+Z must not restore them
     undoDispatch({ type: 'CLEAR' });
+    // Output is restored with the table of the parse it came from, and this replaces that table
+    convDispatch({ type: 'CLEAR_OUTPUT' });
 
     // Reset conversion & translation state
     configDispatch({ type: 'SET_FIELD', field: 'srxTranslatedPolicies', value: null });
@@ -108,16 +124,13 @@ export default function useConfig() {
 
     try {
       // Auto-sanitize before parsing
-      let textToParse = rawText;
-      if (!configState.isSanitized || overrideText) {
-        const sanitized = sanitizeConfig(rawText);
-        textToParse = sanitized.sanitizedText;
-        configDispatch({
-          type: 'SET_SANITIZATION_RESULT',
-          configText: textToParse,
-          sanitizationTable: sanitized.replacements,
-        });
-      }
+      const sanitized = hideConfig(rawText, configState);
+      const textToParse = sanitized.sanitizedText;
+      configDispatch({
+        type: 'SET_SANITIZATION_RESULT',
+        configText: textToParse,
+        sanitizationTable: sanitized.replacements,
+      });
 
       const data = await parseConfig(textToParse);
 
@@ -176,7 +189,7 @@ export default function useConfig() {
     } finally {
       uiDispatch({ type: 'SET_LOADING', isLoading: false });
     }
-  }, [configState.configText, configState.isSanitized, mergeState.mergeMode, undoDispatch, configDispatch, uiDispatch]);
+  }, [configState.configText, configState.hiddenText, configState.sanitizationTable, mergeState.mergeMode, undoDispatch, convDispatch, configDispatch, uiDispatch]);
 
   // -----------------------------------------------------------------------
   // Security policy CRUD

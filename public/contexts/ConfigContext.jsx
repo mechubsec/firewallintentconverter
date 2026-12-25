@@ -25,6 +25,8 @@ const initialState = {
   interfaceMappings: {},
   isSanitized: false,
   sanitizationTable: null,
+  // The exact hidden text the table was made for
+  hiddenText: null,
   projectSecurityMode: 'unsanitized',
   greenfieldMode: false,
   greenfieldTemplate: null,
@@ -85,6 +87,7 @@ function configReducer(state, action) {
         ...state,
         configText: action.configText,
         sanitizationTable: action.sanitizationTable,
+        hiddenText: action.configText,
         isSanitized: true,
         projectSecurityMode: 'sanitized',
       };

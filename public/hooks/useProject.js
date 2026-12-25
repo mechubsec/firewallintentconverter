@@ -69,6 +69,7 @@ export function assembleProjectStateBag(configState, conversionState, uiState, m
     siteGroup: configState.siteGroup,
     interfaceMappings: configState.interfaceMappings,
     isSanitized: configState.isSanitized,
+    hiddenText: configState.hiddenText === configState.configText ? configState.configText : null,
     sanitizationTable: configState.sanitizationTable,
     projectSecurityMode: configState.projectSecurityMode ?? PROJECT_SECURITY_MODES.UNSANITIZED,
     parseWarnings: configState.parseWarnings,
@@ -458,6 +459,10 @@ export default function useProject() {
     invalidatePendingImport();
     const s = validated.snapshot.project.state;
 
+    // Only a project that says its text is hidden, and kept the table, may skip hiding it again.
+    // An edited rule clears isSanitized, not hiddenText; older versions saved only the first.
+    const hiddenText = saved => ((saved.isSanitized || saved.hiddenText === saved.configText) && saved.sanitizationTable ? saved.configText : null);
+
     // The previous project's undo history must not be restorable over this one
     undoDispatch({ type: 'CLEAR' });
 
@@ -477,6 +482,7 @@ export default function useProject() {
         interfaceMappings: s.interfaceMappings ?? {},
         isSanitized: s.isSanitized ?? false,
         sanitizationTable: s.sanitizationTable ?? null,
+        hiddenText: hiddenText(s),
         projectSecurityMode: validated.snapshot.security.mode,
         parseWarnings: s.parseWarnings ?? [],
         parseStats: s.parseStats ?? null,
@@ -506,7 +512,7 @@ export default function useProject() {
       type: 'LOAD_PROJECT',
       state: {
         mergeMode: s.mergeMode ?? false,
-        configSlots: s.configSlots ?? [],
+        configSlots: (s.configSlots ?? []).map(slot => ({ ...slot, hiddenText: hiddenText(slot) })),
         activeSlotIndex: s.activeSlotIndex ?? 0,
         crossLsLinks: s.crossLsLinks ?? [],
       },
