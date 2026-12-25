@@ -21,6 +21,13 @@ describe('SRX parser: zones on a global policy', () => {
     expect(policies(body(GLOBAL))[0]).toMatchObject({ src_zones: ['any'], dst_zones: ['any'] });
   });
 
+  it('ignores a deactivated zone', () => {
+    const zones = ['trust', 'guest'].map(zone => `set security policies ${GLOBAL} match from-zone ${zone}`);
+    const deactivate = rest => policies([...zones, ...body(GLOBAL), `deactivate security policies ${GLOBAL} match from-zone${rest}`])[0];
+    expect(deactivate(' guest').src_zones).toEqual(['trust']);
+    expect(deactivate('').src_zones).toEqual(['any']);
+  });
+
   it('does not convert to a rule for all zones', () => {
     const { intermediateConfig } = parseSrxConfig([
       `set security policies ${GLOBAL} match from-zone trust to-zone untrust`, ...body(GLOBAL),

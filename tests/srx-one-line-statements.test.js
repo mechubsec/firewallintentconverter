@@ -88,6 +88,13 @@ describe('SRX parser: several statements on one set line', () => {
     expect(services).toEqual([]);
   });
 
+  it('is not confused by a logical system named like a keyword', () => {
+    const { address_objects: addresses } = parse([
+      'set logical-systems address-set security address-book global address web 192.0.2.10/32',
+    ]).intermediateConfig;
+    expect(addresses.map(address => address.name)).toContain('web');
+  });
+
   it('works inside a logical system', () => {
     const inside = line => line.replace('set security policies', 'set logical-systems ls1 security policies');
     const [oneLine, split] = cases['policy match'];

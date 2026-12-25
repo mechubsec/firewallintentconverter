@@ -622,7 +622,8 @@ function siblingStatementsAfter(tokens, index) {
     return tokens.includes('term', index + 1) ? null : APPLICATION_STATEMENTS;
   }
   if (parent === 'application-set' && grandparent === 'applications') return APPLICATION_SET_STATEMENTS;
-  if (parent === 'address-set') return ADDRESS_SET_STATEMENTS;
+  // `address-book address-set <name>` in a zone, `address-book <book> address-set <name>` elsewhere
+  if (parent === 'address-set' && (grandparent === 'address-book' || tokens[index - 3] === 'address-book')) return ADDRESS_SET_STATEMENTS;
   return null;
 }
 
@@ -1084,7 +1085,8 @@ function parseSecurityPolicies(tree, warnings) {
           if (policyName.startsWith('_')) continue;
           ruleIndex++;
           const [srcZones, dstZones] = ['from-zone', 'to-zone'].map(side => {
-            const named = collectKeys(policyData?.match?.[side]);
+            const node = policyData?.match?.[side];
+            const named = isActiveStatement(node) ? collectKeys(node).filter(zone => isActiveStatement(node[zone])) : [];
             return named.length > 0 ? named : ['any'];
           });
           policies.push(parseSinglePolicy(policyName, policyData, srcZones, dstZones, ruleIndex, warnings));
