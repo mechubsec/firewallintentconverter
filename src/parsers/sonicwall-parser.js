@@ -66,11 +66,32 @@ export function parseSonicWallConfig(configText) {
   const warnings = [];
   const trimmed = configText.trim();
 
-  // Auto-detect JSON vs CLI format
-  if (trimmed.startsWith('{')) {
-    return parseJsonFormat(trimmed, warnings);
+  if (isSettingsExport(trimmed)) {
+    warnings.push(createWarning('warning', 'parse/format',
+      'This looks like a SonicWall .exp settings export, which is not supported; no access rules were read',
+      'Provide "show current-config" CLI output or SonicOS API JSON instead'));
+    return buildEmptyResult(warnings);
   }
-  return parseCliFormat(trimmed, warnings);
+
+  // Auto-detect JSON vs CLI format
+  const result = trimmed.startsWith('{') ? parseJsonFormat(trimmed, warnings) : parseCliFormat(trimmed, warnings);
+  if (result.intermediateConfig.security_policies.length === 0) {
+    warnings.push(createWarning('warning', 'parse/format', 'No access rules were read from this input',
+      'Provide "show current-config" CLI output or SonicOS API JSON that includes access rules'));
+  }
+  return result;
+}
+
+/** True for a `.exp` preferences export: base64 (possibly URL-encoded) "key=value&..." text. */
+function isSettingsExport(text) {
+  if (!/^[A-Za-z0-9+/=%\s]{40,}$/.test(text)) return false;
+  try {
+    const head = decodeURIComponent(text.replace(/\s/g, '')).slice(0, 400);
+    const decoded = atob(head.slice(0, head.length - (head.length % 4)));
+    return /^[\w-]+=[^&]*&[\w-]+=/.test(decoded);
+  } catch {
+    return false;
+  }
 }
 
 
@@ -1278,7 +1299,8 @@ function cliAccessRule(block) {
         const list = next()?.toLowerCase();
         const who = words.splice(0, words[0]?.value.match(/^(group|name)$/i) ? 2 : 1).map(token => token.value);
         const value = who[0]?.toLowerCase();
-        if (value === 'all') rule.users = { ...rule.users, [list]: { all: true } };
+        if (list !== 'included' && list !== 'excluded') rule.unrecognisedSettings.push('users');
+        else if (value === 'all') rule.users = { ...rule.users, [list]: { all: true } };
         else if (value !== 'none') rule.users = { ...rule.users, [list]: { name: who.join(' ') } };
         if (list === 'excluded' && value === 'all') rule.users.excluded = { name: 'all' };
       } else if (keyword === 'priority') {
@@ -1522,7 +1544,7 @@ function natServiceMatch(field, serviceObjects) {
   if (typeof field === 'string' && /^(any|original)$/i.test(field)) return undefined;
   const name = typeof field === 'string' ? field : field.name;
   const service = serviceObjects.find(item => item.name === name);
-  if (!service) return BUILTIN_NAT_SERVICES[name] ?? null;
+  if (!service) return Object.hasOwn(BUILTIN_NAT_SERVICES, name) ? BUILTIN_NAT_SERVICES[name] : null;
   if (!['tcp', 'udp'].includes(service.protocol) || service.port_range === 'any') return null;
   return { protocol: service.protocol, port: service.port_range };
 }

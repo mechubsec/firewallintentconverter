@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- SonicWall: converted rules no longer match more than the source rule. Users,
+  Geo-IP, country, Botnet, SaaS and IOC filters, source port, schedules,
+  missing or incomplete (MAC, wildcard FQDN) objects, unrecognised settings and
+  IPv6 any-to-any are deactivated with a warning naming the rule. Disabled
+  rules are no longer emitted as active, and service objects in the API shape
+  no longer become "TCP any".
+- SonicWall NAT: source, destination and service matches are kept;
+  no-translation policies become `source-nat off`; policies that cannot be
+  expressed are omitted with a warning.
+
+### Fixed
+- SonicWall: the SonicOS API's `ipv4`/`ipv6`-wrapped JSON and the CLI guide's
+  grammar are read; route object references no longer break conversion; input
+  with no rules, including a `.exp` export, now warns.
+
+The SonicWall importer is built from public documentation and synthetic data
+and is untested against a real export.
+
 ## [1.4.1] - 2026-11-12
 
 ### Security
