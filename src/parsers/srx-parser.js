@@ -1071,7 +1071,9 @@ function parseSecurityPolicies(tree, warnings) {
 
   // Junos policies are organized as:
   // security policies from-zone <src> to-zone <dst> policy <name> ...
-  for (const [key, value] of Object.entries(policiesNode)) {
+  // Junos looks up global policies after the zone ones, wherever they are in the text
+  const entries = Object.entries(policiesNode).sort(([first], [second]) => (first === 'global') - (second === 'global'));
+  for (const [key, value] of entries) {
     if (!key.startsWith('from-zone') && key !== 'global') continue;
 
     if (key === 'global') {
@@ -1081,7 +1083,11 @@ function parseSecurityPolicies(tree, warnings) {
         for (const [policyName, policyData] of orderedEntries(policyNode)) {
           if (policyName.startsWith('_')) continue;
           ruleIndex++;
-          policies.push(parseSinglePolicy(policyName, policyData, ['any'], ['any'], ruleIndex, warnings));
+          const [srcZones, dstZones] = ['from-zone', 'to-zone'].map(side => {
+            const named = collectKeys(policyData?.match?.[side]);
+            return named.length > 0 ? named : ['any'];
+          });
+          policies.push(parseSinglePolicy(policyName, policyData, srcZones, dstZones, ruleIndex, warnings));
         }
       }
       continue;
