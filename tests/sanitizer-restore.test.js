@@ -282,9 +282,16 @@ describe('address mapping', () => {
     const edited = sanitizeConfig(`${first.sanitizedText}\nh 172.16.9.9`, [], first.replacements);
     expect(restore(edited.sanitizedText, edited.replacements)).toBe(`${original}\nh 172.16.9.9`);
     // A newly pasted config is left alone, even where it uses a placeholder-like name.
-    const pasted = sanitizeConfig('set security zones security-zone zone-1\nh 192.168.3.3', [], first.replacements);
+    const pasted = sanitizeConfig('set security zones security-zone zone-0\nh 192.168.3.3', [], first.replacements);
     expect(restore(pasted.sanitizedText, pasted.replacements)).toContain('h 192.168.3.3');
     expect(pasted.replacements.map(entry => entry.original)).not.toContain('dmz-web');
+  });
+
+  it('does not apply a table saved by an earlier version to a pasted config', () => {
+    // Its placeholders are ordinary private addresses, which a real config can hold.
+    const legacy = [{ type: 'private_ip', placeholder: '10.0.0.1', original: '192.168.7.7', restore: true }];
+    const result = sanitizeConfig('h 10.0.0.1', [], legacy);
+    expect(restore(result.sanitizedText, result.replacements)).toBe('h 10.0.0.1');
   });
 
   it('knows a table saved by an earlier version by its missing blocks', () => {
