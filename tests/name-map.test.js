@@ -118,6 +118,15 @@ describe('names that are not hidden', () => {
     expect(replacements.map(entry => entry.original).filter(name => name !== 'servers' && name !== 's')).toEqual([]);
   });
 
+  it('are usual zone and interface names, but not objects called the same', () => {
+    const object = name => `set security address-book global address ${name} 10.1.1.1/32`;
+    expect(originals(replaceNames([object('guest'), object('port9'), object('untrust')].join('\n')))).toEqual(['guest', 'port9', 'untrust']);
+    const both = `set security zones security-zone guest interfaces ge-0/0/0.0\n${object('guest')}`;
+    expect(replaceNames(both)).toMatchObject({ text: both, replacements: [{ type: 'shown_name', original: 'guest' }] });
+    const reversed = both.split('\n').reverse().join('\n');
+    expect(replaceNames(reversed)).toMatchObject({ text: reversed, replacements: [{ type: 'shown_name', original: 'guest' }] });
+  });
+
   it('are listed, but not counted as hidden', () => {
     const { stats, replacements } = sanitizeConfig('object network permit\n host 10.1.1.1\nobject network Web_1\n fqdn x\naccess-list acl extended permit ip object permit any');
     expect(replacements.some(entry => entry.type === 'shown_name')).toBe(true);

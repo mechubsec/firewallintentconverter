@@ -17,14 +17,15 @@ const NAME_WORDS = new Set(['source-address', 'destination-address', 'source-add
   'address', 'address-set', 'application', 'application-set', 'security-zone', 'from-zone', 'to-zone', 'zone',
   'object', 'object-group', 'group-object', 'interface', 'interfaces', 'nameif', 'pool']);
 
-/** Never hidden: syntax that can stand next to a name, common services and usual zone names. */
+/** Never hidden: syntax that can stand next to a name, and common services. */
 const NO_NAME = new Set([...NAME_WORDS,
   'any', 'global', 'local', 'self', 'all', 'none', 'network', 'service', 'protocol', 'user', 'security', 'icmp-type',
   'port', 'range', 'range-address', 'dns-name', 'wildcard-address', 'source', 'destination', 'static', 'dynamic', 'pat-pool',
   'tcp', 'udp', 'icmp', 'http', 'https', 'ssh', 'ftp', 'dns', 'smtp', 'snmp', 'bgp', 'ospf', 'ldap', 'ntp', 'dhcp', 'tftp',
-  'pop3', 'imap', 'sip', 'rtsp', 'gre', 'ipsec', 'l2tp', 'pptp', 'ping', 'traceroute',
-  // The converters and screen presets go by these zone names, and they reveal nothing
-  'trust', 'untrust', 'inside', 'outside', 'internet', 'public', 'guest']);
+  'pop3', 'imap', 'sip', 'rtsp', 'gre', 'ipsec', 'l2tp', 'pptp', 'ping', 'traceroute']);
+
+/** Zone names that the converters and screen presets go by, and that reveal nothing. */
+const USUAL_ZONES = new Set(['trust', 'untrust', 'inside', 'outside', 'internet', 'public', 'guest']);
 
 /** Interface names of the hardware: they reveal nothing, and the parsers map them to SRX ports. */
 const HARDWARE = /^(?:port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopback\d*|(?:ge|xe|et)-\d+\/\d+\/\d+|ae\d+|irb\d*|vlan\d*|st\d+|reth\d+|em\d+|fxp\d+|me\d+|management\d*|(?:(?:gigabit|fast|tengigabit)?ethernet|tunnel|bvi|null)\d*(?:\/\d+)*(?:\.\d+)?)$/i;
@@ -84,7 +85,7 @@ const NAME_TAGS = new Set(['member', 'zone', 'service', 'translated-address']);
  */
 export function replaceNames(text, otherTables = []) {
   // JSON exports have none of these places, only prose that looks like them
-  if (/^\s*[{[]/.test(text)) return { text, replacements: [], counts: { zone: 0, object: 0, interface: 0 } };
+  if ('{['.includes(text.trimStart()[0])) return { text, replacements: [], counts: { zone: 0, object: 0, interface: 0 } };
   const shared = new Map();
   const shown = new Set();
   const first = { zone: 0, object: 0, interface: 0 };
@@ -119,8 +120,14 @@ function hideOnce(text, shared, shown, first) {
 
   const hide = (type, written) => {
     const name = written.replace(/^"(.*)"$/, '$1').trim();
+    if (NO_NAME.has(name.toLowerCase()) || PLACEHOLDER.test(name)) return written;
+    if (type !== 'object' && (USUAL_ZONES.has(name.toLowerCase()) || HARDWARE.test(name))) {
+      // An object of the same name has to stay readable too
+      shown.add(name);
+      if (names.has(name)) left.add(name);
+      return written;
+    }
     if (names.has(name)) return written.replace(name, () => names.get(name));
-    if (NO_NAME.has(name.toLowerCase()) || PLACEHOLDER.test(name) || HARDWARE.test(name)) return written;
     // An address or range can stand where a name can, and Huawei numbers its address lines.
     // "lan.20" is unit 20 of an interface, which a placeholder would lose.
     if (name.split('-').every(isAddressLiteral) || /^\d+$/.test(name) || /^[^.]+\.\d+$/.test(name) || (type === 'object' && mapAppToJunos(name))) return written;
@@ -161,7 +168,7 @@ function hideOnce(text, shared, shown, first) {
     const base = names.has(word) ? word : word.replace(/\.\d+$/, '');
     const name = names.has(base) ? base : spellings.get(base.toLowerCase());
     if (name === undefined) return token;
-    const isName = quoted !== undefined || (tag ? NAME_TAGS.has(tag) : single === undefined && (NAME_WORDS.has(leader) || /[A-Z_]/.test(word)));
+    const isName = quoted !== undefined || (tag ? NAME_TAGS.has(tag) : single === undefined && (NAME_WORDS.has(leader) || word.includes('_') || word !== word.toLowerCase()));
     if (base === name && (isName || shared.has(name))) {
       // The last one: "<member>r" has an r in its tag too
       const at = token.lastIndexOf(word);
