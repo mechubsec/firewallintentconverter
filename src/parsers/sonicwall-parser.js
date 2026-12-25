@@ -1169,9 +1169,8 @@ function parseJsonRoutePolicies(config, addressObjects, warnings) {
   const isAny = field => !field || field === 'any' || field.any === true;
   // Returns a literal ("a.b.c.d" or "a.b.c.d/len") or null when the reference cannot be resolved.
   const literal = field => {
-    if (typeof field === 'string') return field;
-    if (typeof field?.host === 'string') return field.host;
-    const value = values.get(field?.name) ?? (IP_LITERAL.test(field?.name) ? field.name : null);
+    const name = typeof field === 'string' ? field : field?.host ?? field?.name;
+    const value = values.get(name) ?? (IP_LITERAL.test(name) ? name : null);
     if (IP_LITERAL.test(value) && !value.includes('/')) return value;
     return value && /^[0-9a-fA-F:.]+\/\d+$/.test(value) ? value : null;
   };
@@ -1201,7 +1200,7 @@ function parseJsonRoutePolicies(config, addressObjects, warnings) {
     if (isSwitchedOff(route)) reason = 'it is disabled on the SonicWall';
     else if (!isAny(route.source) || !isAny(route.service)) reason = 'it also matches on source or service';
     else if (!destination) reason = 'its destination is not a single host or network with a usable mask';
-    else if (nextHop === null) reason = 'its gateway is not a host address';
+    else if (nextHop === null || (nextHop.includes('/') && !/\/(32|128)$/.test(nextHop))) reason = 'its gateway is not a host address';
     if (reason) {
       warnings.push(createWarning('warning', `route/${label}`,
         `Route policy "${label}" skipped: ${reason}`, 'Add this route (or filter-based forwarding) by hand'));

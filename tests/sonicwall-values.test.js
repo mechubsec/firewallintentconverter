@@ -65,6 +65,18 @@ describe('route policies', () => {
     expect(messages(result)).toMatch(/Route policy .* skipped/);
   });
 
+  it('resolves an address object that is given as plain text, and skips one that does not fit', () => {
+    const address_objects = [
+      { ipv4: { name: 'RemoteNet', network: { subnet: '198.51.100.0', mask: '255.255.255.0' } } },
+      { ipv4: { name: 'NextHop', host: { ip: '192.0.2.7' } } },
+    ];
+    const pairs = [['RemoteNet', 'NextHop'], ['nope', 'NextHop'], ['RemoteNet', 'nope'], ['RemoteNet', 'RemoteNet']];
+    const ipv4 = pairs.map(([destination, gateway]) => route({ destination, gateway }));
+    const result = parse({ address_objects, route_policies: { ipv4 } });
+    expect(result.intermediateConfig.static_routes.map(r => [r.destination, r.next_hop])).toEqual([['198.51.100.0/24', '192.0.2.7']]);
+    expect(messages(result).match(/Route policy .* skipped/g)).toHaveLength(3);
+  });
+
   it('keeps an explicit any destination as the default route', () => {
     expect(routes([{ ipv4: route({ destination: { any: true } }) }]).intermediateConfig.static_routes[0].destination).toBe('0.0.0.0/0');
   });
