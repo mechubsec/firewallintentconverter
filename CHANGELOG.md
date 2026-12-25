@@ -9,8 +9,8 @@ All notable changes to this project will be documented in this file.
   rules, NAT, static routes). Built from OPNsense source and synthetic data;
   not checked against a real firewall.
 - The sanitizer redacts OPNsense credential elements, including OpenVPN static
-  keys and plugin tokens, and gives each OPNsense rule description its own
-  placeholder so rules stay distinguishable.
+  keys and plugin tokens. It keeps OPNsense rule descriptions, which are the
+  rule names, and removes all other descriptions.
 
 ### Fixed
 - XML output was malformed when the address book held a dynamic, geography or

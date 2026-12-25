@@ -106,7 +106,9 @@ function fortigateBlockRegions(text, targetHeader) {
 }
 
 // Element text or CDATA with at least one non-space character, so containers are skipped.
-const XML_VALUE = '(\\s*(?:<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|[^<\\s])(?:<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|[^<])*)';
+// Unrolled, and a CDATA body stops at the next opening, so an unclosed run stays linear.
+const CDATA = '<!\\[CDATA\\[[^\\]<]*(?:(?:\\](?!\\]>)|<(?!!\\[CDATA\\[))[^\\]<]*)*\\]\\]>';
+const XML_VALUE = `(\\s*(?:${CDATA}|[^<\\s])[^<]*(?:${CDATA}[^<]*)*)`;
 const xmlElement = (names) => new RegExp(`(<(${names})>)${XML_VALUE}(</\\2>)`, 'gi');
 // Named elements, then plugin fields whose name says they hold a secret (ACME dns_* and the like).
 const OPNSENSE_KEY_ELEMENTS = [

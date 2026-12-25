@@ -79,8 +79,14 @@ const NOT_CONVERTED = [
 const text = (value) => (typeof value === 'string'
   ? value.replace(/&(?:amp|lt|gt|quot|apos|#13|#10);/g, (entity) => ENTITIES[entity]).trim()
   : '');
+// indexOf keeps this linear; `:[^@]*@` is quadratic on a long run of colons.
+const carriesCredentials = (word) => {
+  const colon = word.indexOf(':');
+  const query = word.indexOf('?');
+  return word.includes('://') || (colon >= 0 && word.lastIndexOf('@') > colon) || (query >= 0 && word.lastIndexOf('=') > query);
+};
 /** URLs and user:password@host words can carry credentials, so they never reach the output. */
-const scrub = (value) => value.split(/(\s+)/).map((word) => (/:\/\/|:[^@]*@|\?.*=/.test(word) ? '[URL]' : word)).join('');
+const scrub = (value) => value.split(/(\s+)/).map((word) => (carriesCredentials(word) ? '[URL]' : word)).join('');
 const oneLine = (value) => scrub(text(value).replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim());
 const list = (value) => text(value).split(',').map((item) => item.trim()).filter(Boolean);
 /** Legacy flags are presence flags (`<disabled/>`), MVC booleans are 0/1. */

@@ -10,6 +10,7 @@
  * Phase 2+: Full XML with NAT, routing, VPN, UTM.
  */
 
+import { withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { sanitizeJunosName, mapAppToJunos, hasSpecificService, mapProfileToSrx, createWarning, isPredefEquivalent, normalizeAddressPrefix } from '../parsers/parser-utils.js';
 import {
   setEnum,
@@ -50,6 +51,7 @@ import { planNat } from './nat-plan.js';
 export function buildSrxXml(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
+  interfaceMappings = withDefaultInterfaceMappings(config, interfaceMappings);
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
   }

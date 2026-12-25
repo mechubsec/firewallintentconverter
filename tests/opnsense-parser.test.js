@@ -601,27 +601,88 @@ describe('review: secrets', () => {
   });
 });
 
-describe('review: the page sanitizer keeps OPNsense rule names apart', () => {
-  const descriptions = Array.from({ length: 12 }, (_, index) => `Allow host ${index} & more`);
-  const source = xml({
-    mvc: descriptions.map((description, index) => rule(description.replace('&', '&amp;'), { sequence: index + 1, source_net: '198.18.0.1' })).join(''),
-    legacy: '<rule><type>block</type><interface>lan</interface><source><any/></source><destination><any/></destination><descr><![CDATA[Old block rule]]></descr></rule>',
-    extra: '<system><hostname>fw-example</hostname><domain>corp.example.org</domain></system>',
+describe('review: the page sanitizer leaves OPNsense rule names readable', () => {
+  const page = async (parts) => {
+    const sanitized = sanitizeConfig(xml(parts));
+    const { intermediateConfig } = await parseConfig(sanitized.sanitizedText);
+    const set = convertToSrxSetCommands(structuredClone(intermediateConfig), {}, null, {}).commands.join('\n');
+    // What the page exports: the output with the restorable values put back.
+    const restore = (text) => sanitized.replacements.filter((entry) => entry.restore)
+      .reduce((output, entry) => output.replaceAll(entry.placeholder, entry.original), text);
+    return { intermediateConfig, set: restore(set), output: restore(buildSrxXml(structuredClone(intermediateConfig), {}).xml) };
+  };
+  const distinct = (values) => new Set(values).size;
+
+  it.each([
+    ['direction any beside "x in"', { mvc: rule('x', { direction: 'any', action: 'block' }) + rule('x in', { sequence: 2, protocol: 'tcp', destination_port: 80 }) }],
+    ['"default deny"', { mvc: rule('default deny') }],
+    ['"mvc 3" beside an unnamed rule', { mvc: rule('mvc 3') + rule('', { sequence: 3, action: 'block' }) }],
+  ])('keeps similar names two policies in set and XML: %s', async (_, parts) => {
+    const { intermediateConfig, set, output } = await page(parts);
+    const count = intermediateConfig.security_policies.length;
+    expect(distinct([...set.matchAll(/^set security policies global policy (\S+) then (?:permit|deny|reject)/gm)].map((found) => found[1]))).toBe(count);
+    expect(distinct([...output.matchAll(/<policy[^>]*>\s*<name>([^<]+)<\/name>/g)].map((found) => found[1]))).toBe(count);
   });
 
-  it('gives each name its own placeholder and restores a valid name', async () => {
-    const sanitized = sanitizeConfig(source);
-    expect(sanitized.sanitizedText).not.toMatch(/Allow host|Old block rule|corp\.example\.org|fw-example/);
-    const { intermediateConfig } = await parseConfig(sanitized.sanitizedText);
-    const names = intermediateConfig.security_policies.map((item) => item.name);
-    expect(names).not.toContain('(sanitized)');
-    expect(new Set(names).size).toBe(names.length);
-    let output = convertToSrxSetCommands(intermediateConfig, {}, null, {}).commands.join('\n');
-    for (const entry of sanitized.replacements.filter((item) => item.restore)) output = output.replaceAll(entry.placeholder, entry.original);
-    for (const name of ['Allow-host-1-more', 'Allow-host-10-more', 'Old-block-rule']) expect(output).toMatch(new RegExp(`policy ${name} match`));
+  it('keeps rule names, removes what is in them, and blanks every other description', () => {
+    const name = (tag, value) => `<${tag}>${value}</${tag}>`;
+    const forward = `<rule>${name('descr', '<![CDATA[Forward name]]>')}</rule>`;
+    const { sanitizedText } = sanitizeConfig(xml({
+      aliases: `<alias><name>a</name>${name('description', 'Private alias text')}</alias>`,
+      mvc: rule('Rule for 8.8.8.8 admin@corp.com https://corp.com/x'),
+      legacy: `<rule>${name('descr', 'Legacy name')}</rule>`,
+      nat: `${forward}<outbound><rule>${name('descr', 'Outbound name')}</rule></outbound>`,
+      mvcNat: `<snatrules><rule>${name('description', 'Source NAT name')}</rule></snatrules><onetoone><rule>${name('description', 'Pair name')}</rule></onetoone>`,
+      extra: `<system><user>${name('descr', 'Jane Private')}</user></system><cert>${name('descr', '<![CDATA[Private cert]]>')}</cert>`
+        + `<OPNsense><IDS><rules><rule>${name('description', 'Private IDS')}</rule></rules></IDS></OPNsense>`,
+    }));
+    for (const kept of ['Rule for', 'Legacy name', 'Forward name', 'Outbound name', 'Source NAT name', 'Pair name']) expect(sanitizedText).toContain(kept);
+    for (const gone of ['8.8.8.8', 'admin@corp.com', 'corp.com/x', 'Private', 'Jane']) expect(sanitizedText).not.toContain(gone);
+  });
+
+  it('sanitizes a large run of unclosed CDATA sections quickly', () => {
+    const started = Date.now();
+    sanitizeConfig(`<opnsense>${'<descr><![CDATA['.repeat(100000)}</opnsense>`);
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 
   it('leaves PAN-OS descriptions as they were', () => {
     expect(sanitizeConfig('<config><description>Quarterly</description></config>').sanitizedText).toContain('<description>(sanitized)</description>');
+  });
+});
+
+describe('review: second pass', () => {
+  const interfaces = (names) => `<interfaces>${names.map((device, index) => `<opt${index}><enable>1</enable><if>${device}</if><ipaddr>192.0.2.${index * 4 + 1}</ipaddr><subnet>30</subnet></opt${index}>`).join('')}</interfaces>`;
+  const ports = (text) => [...new Set(text.match(/(?:ge|xe)-0\/0\/\d+|vtnet\d/g))].sort();
+
+  it.each([
+    ['by default', {}, ['ge-0/0/0', 'ge-0/0/1']],
+    ['with a user mapping onto a default port', { vtnet0: 'ge-0/0/1' }, ['ge-0/0/0', 'ge-0/0/1']],
+    ['with a user mapping of one device', { vtnet0: 'ge-0/0/7' }, ['ge-0/0/1', 'ge-0/0/7']],
+  ])('gives set and XML the same ports %s', (_, mappings, expected) => {
+    const { intermediateConfig } = parse({ interfaces: interfaces(['vtnet0', 'vtnet1']) });
+    const set = convertToSrxSetCommands(structuredClone(intermediateConfig), mappings, null, {}).commands.join('\n');
+    const output = buildSrxXml(structuredClone(intermediateConfig), mappings).xml;
+    expect(ports(set)).toEqual(expected);
+    expect(ports(output)).toEqual(expected);
+  });
+
+  it('does not convert a later manual NAT rule after a lost exemption', () => {
+    const outbound = (descr, extra) => `<rule><interface>wan</interface><source><network>lan</network></source><destination><any/></destination>${extra}<descr>${descr}</descr></rule>`;
+    const result = parse({ nat: `<outbound><mode>advanced</mode>${outbound('exempt', '<nonat>1</nonat><tagged>x</tagged>')}${outbound('translate', '')}</outbound>` });
+    expect(result.intermediateConfig.nat_rules).toEqual([]);
+    expect(warningsFor(result, 'translate')).toMatch(/exemption/);
+  });
+
+  it.each([[':'], ['?'], ['@']])('handles a 100 KB run of "%s" quickly', (character) => {
+    const started = Date.now();
+    parse({ aliases: alias('big', 'host', character.repeat(100000)) });
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
+  it.each([['<password><![CDATA['], ['<password><![CDATA[x]]>'], ['<Key><![CDATA['], ['<dns_cf_token> ']])('redacts a long run of %s quickly', (piece) => {
+    const started = Date.now();
+    redactConfigSecrets(piece.repeat(200000));
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });

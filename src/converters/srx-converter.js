@@ -43,7 +43,7 @@ import {
   planMergedJunosIdentifiers,
 } from '../security/junos-identifiers.js';
 import { canonicalizeJunosSecurityFeatures } from '../security/junos-identifier-catalog.js';
-import { mapInterfaceName } from './srx-interface-names.js';
+import { mapInterfaceName, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateSetOutput } from '../security/junos-output-validation.js';
 import { findPolicyReferenceIssues, findNegationIssues, findUnresolvedServiceGroups } from '../security/policy-reference-integrity.js';
@@ -78,8 +78,7 @@ const ROOT_SYSTEM_SERVICE_LINE = /^set system services (ssh( port \d+)?$|web-man
 export function convertToSrxSetCommands(config, interfaceMappings = {}, targetContext = null, options = {}) {
   validateJunosInput(config);
   validateJunosInput(interfaceMappings, 'interfaceMappings');
-  // A parser may supply default SRX ports for source names; the user's mappings win.
-  interfaceMappings = { ...config.metadata?.default_interface_mappings, ...interfaceMappings };
+  interfaceMappings = withDefaultInterfaceMappings(config, interfaceMappings);
   for (const [sourceName, mappedName] of Object.entries(interfaceMappings)) {
     setToken(mappedName, `interfaceMappings.${sourceName}`, /^[A-Za-z0-9_.:/-]+$/);
   }
