@@ -194,16 +194,19 @@ OPNsense import has not been checked against a real firewall either.
   Objects.
 
 ### Known limitations
-- **Source ports can be lost, so a converted policy can allow more than the
-  source.** There is no warning, and earlier versions do the same. Check every rule
-  that limits the source port:
+- **Some custom services change, so a converted policy can allow other traffic than
+  the source.** There is no warning, and earlier versions do the same. Check every rule
+  that limits the source port, and every custom service named like a standard one:
   - PAN-OS, FortiGate and ASA: a service with a source port becomes a predefined
     application, such as `junos-https` for TCP 443, and then allows any source port
   - SRX: a custom application loses its `source-port`
   - Azure: the source port ends up in the destination ports. Source port 5000 to
     port 8080 becomes ports 5000-8080
+  - a service with a standard name but another port, such as `ssh` on TCP 2222,
+    becomes the predefined application, here `junos-ssh` on port 22
 - XML output for AWS, Azure and GCP stops with an error, or uses applications that it
-  does not define. Use set commands for these.
+  does not define. The second also happens for SRX custom applications on a standard
+  port. Use set commands for these.
 - Domain names, e-mail addresses and BGP AS numbers are hidden but not restored
   in the output, so check `dns-name` and AS number lines.
 - Some configs stop with an error and give no output, as in earlier versions. 13
