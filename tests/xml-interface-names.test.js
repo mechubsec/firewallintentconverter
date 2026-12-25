@@ -85,6 +85,12 @@ describe('interface names in XML and set output', () => {
     },
   );
 
+  it('class of service without an interface gets the same default in set and XML', async () => {
+    const config = { metadata: {}, security_policies: [], zones: [], qos_config: [{ type: 'interface-cos', name: 'q', shaping_rate: '10m' }] };
+    expect((await convertConfig(config, 'set')).output.commands).toContain('set class-of-service interfaces ge-0/0/0 shaping-rate 10m');
+    expect((await convertConfig(config, 'xml')).output.xml).toContain('<interface><name>ge-0/0/0</name>');
+  });
+
   it.each(['set', 'xml'])('%s gives a VPN with certificates no pre-shared key', async (format) => {
     const config = {
       metadata: {}, security_policies: [], zones: [], interfaces: [{ name: 'port6', ip: '192.0.2.1/24' }],

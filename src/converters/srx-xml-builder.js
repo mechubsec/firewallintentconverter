@@ -2864,7 +2864,7 @@ function buildQosXml(qosConfig, lines, identifierNames, interfaceMappings) {
       lines.push('    </schedulers>');
     } else if (qos.type === 'interface-cos') {
       lines.push('    <interfaces>');
-      lines.push(`      <interface><name>${xmlText(mapPhysicalInterface(qos.interface, interfaceMappings))}</name>`);
+      lines.push(`      <interface><name>${xmlText(mapPhysicalInterface(qos.interface || 'ge-0/0/0', interfaceMappings))}</name>`);
       if (qos.scheduler_map) lines.push(`        <scheduler-map>${xmlText(identifierNames.reference(`${qosPath}.scheduler_map`))}</scheduler-map>`);
       if (qos.shaping_rate) lines.push(`        <shaping-rate>${xmlText(qos.shaping_rate)}</shaping-rate>`);
       lines.push('      </interface>');
