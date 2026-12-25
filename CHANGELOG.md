@@ -8,10 +8,6 @@ The Check Point importer was built from public documentation and synthetic data
 and is untested against a real export.
 
 ### Security
-- A rule with both an application and the FortiGate service `ALL` converted to
-  an active permit for application any. The application is now kept, and the
-  rule is deactivated when the application has no Junos equivalent. Re-export
-  FortiGate policies that set an `application-list` (#191).
 - Check Point access rules are deactivated with a warning, instead of converted
   wider, when they use: a VPN community, content, time object, install-on,
   access role, negated service or negated Any, Internet, group-with-exclusion,
@@ -33,6 +29,61 @@ and is untested against a real export.
   rule may then translate that traffic.
 - A Check Point NAT rule translating an object to itself is an exemption
   (`source-nat off`), not interface NAT.
+- A rule with both an application and the FortiGate service `ALL` converted to
+  an active permit for application any. The application is now kept, and the
+  rule is deactivated when the application has no Junos equivalent. Re-export
+  FortiGate policies that set an `application-list` (#191).
+- **Earlier versions could export wrong subnets and addresses from the page.**
+  The page replaced each address with an unrelated placeholder before parsing
+  and restored them with plain text substitution. Subnets came out wrong
+  (`172.16.0.0/16` exported as `10.0.0.0/16`, several networks collapsing into
+  one), `10.0.0.1` was restored inside `10.0.0.10`, and restored values could be
+  replaced a second time (`10.0.0.0/8 next-hop 10.100.0.1` exported as
+  `172.16.10.101/8 next-hop 172.16.10.102`).
+  **Check again every output you downloaded, copied, pushed, merged or
+  exported as Terraform or Ansible from the page:** set commands and XML, above
+  all address-book entries, interface addresses, routes, NAT rules and pools,
+  VPN endpoints and traffic selectors, and IPv6 addresses. Load the original
+  source configuration again, parse and convert it: a project saved earlier
+  still holds the old, wrong placeholders. Merged (logical system) output could
+  carry one configuration's addresses in another's place, and Terraform and
+  Ansible exports were never restored at all.
+- Placeholders now come only from never-routed space (`240.0.0.0/4`,
+  `fec0::/10`). Each address moves with at least its /24 (IPv6 /64) and each
+  declared network or range as one block, so containment and host bits survive
+  conversion. A supernet's contents are repositioned inside it.
+- Output generated before the config was changed could be restored with the
+  new config's addresses. The output is now dropped when a config is parsed,
+  changed text is sanitized, a merge slot is parsed or removed, or merge mode
+  changes. Parsing or sanitizing unchanged hidden text keeps its originals, also
+  after a rule edit, a save and a reload.
+- Merge mode could link two logical systems over zones that have nothing in
+  common, because each config's first zone was hidden as `zone-0`, and miss a
+  zone they do share. Check the `lt-` interfaces of merged output exported
+  from the page.
+  Edited hidden text is refused, because the names and addresses behind its
+  placeholders would be lost: change the original configuration instead.
+- A project saved by an earlier version is recognised: exports warn that its
+  addresses can be wrong and Push to device refuses. Parse the original
+  configuration again; its edited hidden text is refused.
+- The Rollback Plan tab's Copy and Download restore addresses too.
+- **New warning.** When a placeholder cannot be restored exactly (a mask the
+  sanitizer did not see, a project loaded without its restore table, a
+  240.0.0.0/4 address in the source), Copy, Download, Terraform and Ansible
+  still work but say which values are left, and Push to device refuses.
+- A summary shorter than /8 (IPv6 /16) written as its network address, such as
+  `0.0.0.0/1` or `10.0.0.0/7`, stays readable in the sanitized text: there is no
+  room to move it. Hidden addresses inside it no longer look as if they were. An
+  empty /8 also stays when there are more /8 networks than placeholder space. A config that cannot be
+  sanitized safely is now refused with a message naming the block.
+- The ends of a range that crosses a /8 are hidden as two hosts with unused space
+  around them. What lies inside the range stays inside it; a prefix a converter
+  derives across it is reported as unrestored.
+- IPv6 addresses such as `2001:470::1:2` were not sanitized at all, and only
+  the IPv4 tail of `2620:1:2::10.1.1.1` was.
+- The sanitizer no longer renames PAN-OS interface addresses as objects,
+  breaks JSON strings that mention "application" or "address", or renames the
+  FortiGate keyword `edit`. These dropped addresses or whole rule sets.
 
 ### Fixed
 - Check Point automatic NAT defined only on objects was lost, and automatic hide
@@ -46,6 +97,14 @@ and is untested against a real export.
   without a mask and a gateway topology named `constructor` crashed the parser.
 - Check Point imports no longer invent a `checkpoint` zone unless NAT needs a
   placeholder.
+
+### Known limitation
+- Object and zone names are still not replaced at every place they are
+  referenced, so the page can deactivate rules or omit NAT that a direct
+  conversion keeps. Hidden names can also drop Huawei address objects and
+  address-set entries, ASA `neighbor ... remote-as` lines and FortiGate VIP
+  pool addresses. Check for `deactivate` lines and "undefined reference"
+  warnings.
 
 ## [1.4.1] - 2026-11-12
 

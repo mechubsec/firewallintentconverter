@@ -8,6 +8,7 @@
 import { detectVendor } from '../../src/parsers/parser-utils.js';
 import { normalizeConversionOutput } from '../../src/conversion/conversion-output.js';
 import { redactConfigSecrets } from './secret-detection.js';
+import { hiddenTextRefusal, isAddressLiteral, replaceAddresses } from './address-map.js';
 
 function normalizeEngineOutput(output, format) {
   if (format === 'set' && Array.isArray(output?.commands)) {
@@ -157,18 +158,6 @@ export async function mergeConvert(configSlots, crossLsLinks = [], format = 'set
 // sanitizeConfig  (replaces POST /api/sanitize)
 // ---------------------------------------------------------------------------
 
-/** Valid contiguous subnet masks — never sanitize these. */
-const SUBNET_MASKS = new Set([
-  '0.0.0.0', '128.0.0.0', '192.0.0.0', '224.0.0.0', '240.0.0.0',
-  '248.0.0.0', '252.0.0.0', '254.0.0.0', '255.0.0.0', '255.128.0.0',
-  '255.192.0.0', '255.224.0.0', '255.240.0.0', '255.248.0.0', '255.252.0.0',
-  '255.254.0.0', '255.255.0.0', '255.255.128.0', '255.255.192.0',
-  '255.255.224.0', '255.255.240.0', '255.255.248.0', '255.255.252.0',
-  '255.255.254.0', '255.255.255.0', '255.255.255.128', '255.255.255.192',
-  '255.255.255.224', '255.255.255.240', '255.255.255.248', '255.255.255.252',
-  '255.255.255.254', '255.255.255.255',
-]);
-
 /** Zone names that should never be sanitized. */
 const ZONE_SKIP = new Set(['any', 'global', 'local', 'self']);
 
@@ -178,18 +167,39 @@ const BUILTIN_SKIP = new Set([
   'dns', 'smtp', 'snmp', 'bgp', 'ospf', 'ldap', 'ntp', 'dhcp', 'tftp',
   'pop3', 'imap', 'sip', 'rtsp', 'gre', 'ipsec', 'l2tp', 'pptp', 'ping',
   'traceroute',
+  // FortiGate: "config firewall address" + newline + "edit" looks like "address <name>".
+  'edit',
 ]);
 
 /** Structural interface names — hardware-oriented, not topology-revealing. */
 const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopback\d*|ge-\d+\/\d+\/\d+|xe-\d+\/\d+\/\d+|et-\d+\/\d+\/\d+|ae\d+|irb\d*|vlan\d*|st\d+|reth\d+|em\d+|fxp\d+|me\d+|management\d*|ethernet\d*|gigabitethernet\d*|fastethernet\d*|tengigabitethernet\d*|tunnel\d*|bvi\d*|null\d*|any|self)$/i;
 
 /**
+ * sanitizeConfig for the page. The exact text a table was made for is used as it is:
+ * hiding it again would rename things and record placeholders as originals.
+ * @param {string} text - Config text.
+ * @param {{hiddenText?: string|null, sanitizationTable?: Array<object>|null}} state
+ * @param {Array<Array<object>>} [otherTables]
+ * @returns {{sanitizedText: string, replacements: Array<object>, reused?: boolean}}
+ * @throws {Error} For other text that holds placeholders of the table.
+ */
+export function hideConfig(text, state, otherTables) {
+  if (text === state.hiddenText && state.sanitizationTable) {
+    return { sanitizedText: text, replacements: state.sanitizationTable, reused: true };
+  }
+  const refusal = hiddenTextRefusal(text, state);
+  if (refusal) throw new Error(refusal);
+  return sanitizeConfig(text, otherTables);
+}
+
+/**
  * Sanitize sensitive data in a firewall configuration string.
  * Supports PAN-OS XML, FortiGate, Cisco ASA, Juniper SRX, and generic formats.
  * @param {string} configText - Raw configuration text.
+ * @param {Array<Array<object>>} [otherTables] - Tables of other merge slots: nothing in them is reused.
  * @returns {{ sanitizedText: string, replacements: Array, stats: Object }}
  */
-export function sanitizeConfig(configText) {
+export function sanitizeConfig(configText, otherTables = []) {
   if (!configText || typeof configText !== 'string') {
     throw new Error('configText is required and must be a string');
   }
@@ -205,15 +215,21 @@ export function sanitizeConfig(configText) {
     key: secretResult.counts.key,
     community: secretResult.counts.community,
     cert: secretResult.counts.cert,
-    user: 0, ip: 0, host: 0, bgp: 0,
-    device_hostname: 0, domain: 0, zone: 0, object: 0, private_ip: 0,
-    ipv6: 0, email: 0, url: 0, description: 0, interface: 0,
+    user: 0, host: 0, bgp: 0,
+    device_hostname: 0, domain: 0, zone: 0, object: 0,
+    email: 0, url: 0, description: 0, interface: 0,
   };
 
+  // Name placeholders continue after those of other merge slots, but a name that another slot
+  // also has keeps its placeholder: links between logical systems are found by zone name.
+  const shared = new Map();
+  for (const { type, placeholder, original } of otherTables.flat()) {
+    if (type !== 'zone' && type !== 'object' && type !== 'interface') continue;
+    shared.set(`${type}/${original}`, placeholder);
+    counter[type] = Math.max(counter[type], Number(placeholder.slice(placeholder.lastIndexOf('-') + 1)) + 1);
+  }
+
   // Deterministic maps — same input always gets the same placeholder.
-  const ipMap = new Map();
-  const privateIpMap = new Map();
-  const ipv6Map = new Map();
   const domainMap = new Map();
   const emailMap = new Map();
   const zoneMap = new Map();
@@ -223,48 +239,6 @@ export function sanitizeConfig(configText) {
   let sanitized = secretResult.text;
 
   // --- Helpers ---------------------------------------------------------------
-
-  /** Next RFC 5737 documentation IP (rotates 192.0.2.x / 198.51.100.x / 203.0.113.x). */
-  const nextDocIp = () => {
-    const idx = counter.ip++;
-    const nets = [[192, 0, 2], [198, 51, 100], [203, 0, 113]];
-    const net = nets[idx % 3];
-    const host = (Math.floor(idx / 3) % 254) + 1;
-    return `${net[0]}.${net[1]}.${net[2]}.${host}`;
-  };
-
-  /** Next synthetic private IP in the 10.x.x.x range. */
-  const nextPrivateIp = () => {
-    const idx = counter.private_ip++;
-    const host = (idx % 254) + 1;
-    const third = Math.floor(idx / 254) % 256;
-    const second = Math.floor(idx / (254 * 256));
-    return `10.${second}.${third}.${host}`;
-  };
-
-  const isPrivateRfc1918 = (ip) => {
-    const [a, b] = ip.split('.').map(Number);
-    if (a === 10) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    return false;
-  };
-
-  const isPrivateOrReserved = (ip) => {
-    const [a, b, c] = ip.split('.').map(Number);
-    if (a === 10) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a >= 224) return true;
-    if (a === 0) return true;
-    // RFC 5737 documentation ranges — avoid re-sanitizing our own placeholders.
-    if (a === 192 && b === 0 && c === 2) return true;
-    if (a === 198 && b === 51 && c === 100) return true;
-    if (a === 203 && b === 0 && c === 113) return true;
-    return false;
-  };
 
   const isSanitized = (v) => v.startsWith('SANITIZED_') || v.startsWith('zone-') ||
     v.startsWith('obj-') || v.startsWith('intf-') || v.startsWith('example-') ||
@@ -283,8 +257,7 @@ export function sanitizeConfig(configText) {
     if (ZONE_SKIP.has(original.toLowerCase())) return null;
     if (isSanitized(original)) return null;
     if (zoneMap.has(original)) return zoneMap.get(original);
-    const idx = counter.zone++;
-    const placeholder = `zone-${idx}`;
+    const placeholder = shared.get(`zone/${original}`) ?? `zone-${counter.zone++}`;
     zoneMap.set(original, placeholder);
     replacements.push({ type: 'zone', placeholder, original, restore: true });
     return placeholder;
@@ -293,9 +266,10 @@ export function sanitizeConfig(configText) {
   const getOrCreateObject = (original) => {
     if (BUILTIN_SKIP.has(original.toLowerCase())) return null;
     if (isSanitized(original)) return null;
+    // PAN-OS names interface addresses in <entry name="...">: those are values, not objects.
+    if (isAddressLiteral(original)) return null;
     if (objectMap.has(original)) return objectMap.get(original);
-    const idx = counter.object++;
-    const placeholder = `obj-${idx}`;
+    const placeholder = shared.get(`object/${original}`) ?? `obj-${counter.object++}`;
     objectMap.set(original, placeholder);
     replacements.push({ type: 'object', placeholder, original, restore: true });
     return placeholder;
@@ -305,8 +279,7 @@ export function sanitizeConfig(configText) {
     if (STRUCTURAL_INTF_RE.test(original)) return null;
     if (isSanitized(original)) return null;
     if (interfaceMap.has(original)) return interfaceMap.get(original);
-    const idx = counter.interface++;
-    const placeholder = `intf-${idx}`;
+    const placeholder = shared.get(`interface/${original}`) ?? `intf-${counter.interface++}`;
     interfaceMap.set(original, placeholder);
     replacements.push({ type: 'interface', placeholder, original, restore: true });
     return placeholder;
@@ -646,63 +619,12 @@ export function sanitizeConfig(configText) {
   );
 
   // ==========================================================================
-  // PASS 14: Public IPv4 → RFC 5737 documentation IPs
+  // PASS 14-16: IPv4 and IPv6 addresses (see address-map.js)
   // ==========================================================================
 
-  const ipRegex = /\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\b/g;
-
-  sanitized = sanitized.replace(ipRegex, (match) => {
-    const parts = match.split('.').map(Number);
-    if (parts.some(p => p > 255)) return match;
-    if (isPrivateOrReserved(match)) return match;
-    if (SUBNET_MASKS.has(match)) return match;
-
-    if (ipMap.has(match)) return ipMap.get(match);
-
-    const placeholder = nextDocIp();
-    ipMap.set(match, placeholder);
-    replacements.push({ type: 'public_ip', placeholder, original: match, restore: true });
-    return placeholder;
-  });
-
-  // ==========================================================================
-  // PASS 15: Private IPv4 → synthetic 10.x.x.x
-  // ==========================================================================
-
-  sanitized = sanitized.replace(ipRegex, (match) => {
-    const parts = match.split('.').map(Number);
-    if (parts.some(p => p > 255)) return match;
-    if (!isPrivateRfc1918(match)) return match;
-    if (SUBNET_MASKS.has(match)) return match;
-
-    if (privateIpMap.has(match)) return privateIpMap.get(match);
-
-    const placeholder = nextPrivateIp();
-    privateIpMap.set(match, placeholder);
-    replacements.push({ type: 'private_ip', placeholder, original: match, restore: true });
-    return placeholder;
-  });
-
-  // ==========================================================================
-  // PASS 16: IPv6 addresses → RFC 3849 documentation prefix
-  // ==========================================================================
-
-  const ipv6Regex = /(?<![:\w])([0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){7}|(?:[0-9a-fA-F]{1,4}:){1,7}:|(?:[0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}|[0-9a-fA-F]{1,4}::(?:[0-9a-fA-F]{1,4}:){0,4}[0-9a-fA-F]{1,4})(?:\/\d{1,3})?(?![:\w])/g;
-
-  sanitized = sanitized.replace(ipv6Regex, (match) => {
-    const bare = match.replace(/\/\d+$/, '').toLowerCase();
-    if (bare === '::1' || bare === '::') return match;
-    if (bare.startsWith('fe80:') || bare.startsWith('fe80::')) return match;
-    if (bare.startsWith('2001:db8:') || bare.startsWith('2001:db8::')) return match;
-    if (ipv6Map.has(match)) return ipv6Map.get(match);
-
-    const idx = counter.ipv6++;
-    const cidr = match.includes('/') ? '/' + match.split('/')[1] : '';
-    const placeholder = `2001:db8::${idx + 1}${cidr}`;
-    ipv6Map.set(match, placeholder);
-    replacements.push({ type: 'ipv6', placeholder, original: match, restore: true });
-    return placeholder;
-  });
+  const addresses = replaceAddresses(sanitized, otherTables);
+  sanitized = addresses.text;
+  for (const entry of addresses.replacements) replacements.push(entry);
 
   // ==========================================================================
   // PASS 17: Zone names
@@ -882,7 +804,8 @@ export function sanitizeConfig(configText) {
   );
 
   sanitized = sanitized.replace(
-    /((?:^|\s)address\s+)(\S+)/gim,
+    // A quote that closes a surrounding JSON string is not part of the name.
+    /((?:^|\s)address\s+)("[^\s"]*"?|[^\s"]+)/gim,
     (match, prefix, value) => {
       const clean = value.replace(/[{;]$/, '');
       // Skip IP addresses and CIDR notation — this isn't an object name
@@ -907,7 +830,8 @@ export function sanitizeConfig(configText) {
   );
 
   sanitized = sanitized.replace(
-    /((?:^|\s)application\s+)(\S+)/gim,
+    // A quote that closes a surrounding JSON string is not part of the name.
+    /((?:^|\s)application\s+)("[^\s"]*"?|[^\s"]+)/gim,
     (match, prefix, value) => {
       const clean = value.replace(/[{;]$/, '');
       const rep = getOrCreateObject(clean);
@@ -929,7 +853,7 @@ export function sanitizeConfig(configText) {
       keys: counter.key,
       communities: counter.community,
       usernames: counter.user,
-      publicIPs: counter.ip,
+      publicIPs: addresses.counts.publicIPs,
       certificates: counter.cert,
       hostnames: counter.host,
       bgpAS: counter.bgp,
@@ -937,8 +861,8 @@ export function sanitizeConfig(configText) {
       domains: counter.domain,
       zones: counter.zone,
       objects: counter.object,
-      privateIPs: counter.private_ip,
-      ipv6s: counter.ipv6,
+      privateIPs: addresses.counts.privateIPs,
+      ipv6s: addresses.counts.ipv6s,
       emails: counter.email,
       urls: counter.url,
       descriptions: counter.description,

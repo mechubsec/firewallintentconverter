@@ -6,11 +6,11 @@
  * and rollback operations.
  *
  * Reads canonical srxOutput from ConversionContext.
- * Reads sanitizationTable from ConfigContext for IP restoration.
+ * Restores sanitized originals before anything is sent, and refuses when it cannot.
  */
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useConversionContext } from '../contexts/ConversionContext.jsx';
-import { useConfigContext } from '../contexts/ConfigContext.jsx';
+import useExportRestore from './useExportTable.js';
 import {
   bridgeErrorMessage,
   bridgeFetch,
@@ -31,18 +31,6 @@ import { hasConversionOutput } from '../../src/conversion/conversion-output.js';
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Restore sanitized placeholders with original values for export. */
-function restoreForExport(text, sanitizationTable) {
-  if (!sanitizationTable || sanitizationTable.length === 0) return text;
-  let result = text;
-  for (const entry of sanitizationTable) {
-    if (entry.restore) {
-      result = result.replaceAll(entry.placeholder, entry.original);
-    }
-  }
-  return result;
-}
-
 /** Format timestamp for log entries. */
 function timestamp() {
   return new Date().toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -53,10 +41,9 @@ function timestamp() {
 // ---------------------------------------------------------------------------
 export default function usePush() {
   const { state: convState } = useConversionContext();
-  const { state: configState } = useConfigContext();
 
   const { srxOutput } = convState;
-  const { sanitizationTable } = configState;
+  const restore = useExportRestore();
 
   // Connection state
   const [bridgeUrl, setBridgeUrl] = useState(() => loadBridgeSettings().url);
@@ -102,8 +89,8 @@ export default function usePush() {
   // -----------------------------------------------------------------------
   const getConfigText = useCallback(() => {
     const text = getConversionOutputPresentation(srxOutput).text;
-    return restoreForExport(text, sanitizationTable);
-  }, [srxOutput, sanitizationTable]);
+    return restore(text).text;
+  }, [srxOutput, restore]);
 
   const hasSrxOutput = hasConversionOutput(srxOutput);
   const outputPresentation = hasSrxOutput
@@ -234,10 +221,17 @@ export default function usePush() {
     setIsWorking(true);
     appendLog('info', 'Loading configuration into the candidate configuration...');
     try {
-      const payload = buildDeviceLoadPayload(
-        srxOutput,
-        text => restoreForExport(text, sanitizationTable),
-      );
+      let problem = null;
+      const payload = buildDeviceLoadPayload(srxOutput, (text) => {
+        const restored = restore(text);
+        problem = restored.problem;
+        return restored.text;
+      });
+      if (problem) {
+        appendLog('error', `Push refused: ${problem}`);
+        setIsWorking(false);
+        return false;
+      }
       if (!payload.config) {
         appendLog('error', 'No SRX output to push.');
         setIsWorking(false);
@@ -285,7 +279,7 @@ export default function usePush() {
       setIsWorking(false);
       return false;
     }
-  }, [selectedDevice, srxOutput, sanitizationTable, baseUrl, appendLog, unlockConfig]);
+  }, [selectedDevice, srxOutput, restore, baseUrl, appendLog, unlockConfig]);
 
   const fetchDiff = useCallback(async (deviceName) => {
     const name = deviceName || selectedDevice;
