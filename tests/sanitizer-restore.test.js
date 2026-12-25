@@ -193,6 +193,16 @@ describe('address mapping', () => {
     expect(restoreSanitized(masks, replacements)).toEqual({ text: masks, unresolved: [] });
   });
 
+  it('reports a narrower prefix on a supernet: its contents were repositioned', () => {
+    const result = roundtrip('n 10.0.0.0/8');
+    const derived = addressPairs(result)['10.0.0.0'];
+    expect(restoreSanitized(`${derived}/16`, result.replacements).unresolved).toEqual([`${derived}/16`]);
+  });
+
+  it('refuses a short range across a /8 boundary rather than guess', () => {
+    expect(() => sanitizeConfig('range 10.255.255.250-11.0.0.5')).toThrow(/Cannot sanitize safely/);
+  });
+
   it('reports a prefix wider than the block its address belongs to', () => {
     const result = roundtrip('h 10.1.1.5');
     const network = addressPairs(result)['10.1.1.5'].replace(/\.\d+\.5$/, '.0.0');
