@@ -72,7 +72,10 @@ OPNsense import has not been checked against a real firewall either.
   were missing.
 - VPNs in XML output have the external interface, the tunnel interface, PFS and a
   pre-shared key, like in set commands. The key is the placeholder `CHANGE-ME`. Both
-  formats now warn about it for each VPN: set your own key before you commit.
+  formats now warn about it for each VPN: set your own key before you commit. VPNs that
+  authenticate with certificates get no key, and a warning to add the certificate.
+- Chassis cluster fabric members and class of service use the physical port, such as
+  `ge-0/0/1`. Set commands wrote a unit (`ge-0/0/1.0`) for a mapped interface.
 - Services added in the greenfield interview keep their port.
 - PAN-OS schedules without `<member>` keep their times, and syslog transport `UDP` or
   `TCP` in capitals is read.

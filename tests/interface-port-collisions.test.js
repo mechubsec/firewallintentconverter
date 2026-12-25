@@ -25,6 +25,14 @@ describe('interfaces whose guessed SRX port is the same', () => {
       .toEqual({ ...user, wan1: 'ge-0/0/0' });
   });
 
+  it.each([
+    ['its own unit', ['wan1', 'lan', 'lan.100'], { 'lan.100': 'ge-0/0/4.100' }, { wan1: 'ge-0/0/0' }],
+    ['its own unit, next to one of another interface', ['port1', 'port1.100', 'eth9.200'], { 'port1.100': 'ge-0/0/0.100', 'eth9.200': 'ge-0/0/0.200' }, {}],
+    ['a unit of another interface', ['port1', 'eth9.200'], { 'eth9.200': 'ge-0/0/0.200' }, { port1: 'ge-0/0/1' }],
+  ])('a port where the user mapped %s', (_label, names, user, moved) => {
+    expect(separateInterfacePorts(configOf(...names), user).interfaceMappings).toEqual({ ...user, ...moved });
+  });
+
   it('gives a VPN on a moved interface the same port in set and XML', async () => {
     const config = {
       ...configOf('wan1', 'lan'),

@@ -49,27 +49,43 @@ export function separateInterfacePorts(config, interfaceMappings) {
   const devices = [...new Set(names.filter(name => name && typeof name === 'string').map(name => name.split('.')[0]))];
   const portOf = device => mapInterfaceName(device, interfaceMappings).split('.')[0];
   const isMapped = device => Object.hasOwn(interfaceMappings, device);
-  const taken = new Set([...devices.map(portOf), ...Object.values(interfaceMappings).map(port => String(port).split('.')[0])]);
-  const owners = new Map(devices.filter(isMapped).map(device => [portOf(device), device]));
+  // A mapping of one unit (`lan.100`) gives the whole port to that device.
+  const owners = new Map();
+  for (const [source, target] of Object.entries(interfaceMappings)) {
+    const port = String(target).split('.')[0];
+    owners.set(port, (owners.get(port) || []).concat(source.split('.')[0]));
+  }
+  const taken = new Set([...devices.map(portOf), ...owners.keys()]);
   const result = { ...interfaceMappings };
   const warnings = [];
 
   for (const device of devices.filter(name => !isMapped(name))) {
     const port = portOf(device);
     if (!/^(ge|xe)-\d+\/\d+\/\d+$/.test(port)) continue;
-    const owner = owners.get(port);
-    if (!owner) owners.set(port, device);
-    if (!owner || owner.toLowerCase() === device.toLowerCase()) continue;
+    const portOwners = owners.get(port);
+    if (!portOwners) owners.set(port, [device]);
+    if (!portOwners || portOwners.some(owner => owner.toLowerCase() === device.toLowerCase())) continue;
 
     let number = 0;
     while (taken.has(`ge-0/0/${number}`)) number += 1;
     result[device] = `ge-0/0/${number}`;
     taken.add(result[device]);
     warnings.push(createWarning('warning', `interfaces/${device}`,
-      `Interface "${device}" maps to ${result[device]}, because "${owner}" already uses ${port}`,
+      `Interface "${device}" maps to ${result[device]}, because "${portOwners[0]}" already uses ${port}`,
       'Check the SRX ports in the interface mapper'));
   }
   return { interfaceMappings: result, warnings };
+}
+
+/**
+ * The SRX port without a unit, for statements that take a physical interface.
+ *
+ * @param {string} name - Source interface name
+ * @param {Object} [interfaceMappings] - Source -> SRX interface names
+ * @returns {string}
+ */
+export function mapPhysicalInterface(name, interfaceMappings = {}) {
+  return mapInterfaceName(name, interfaceMappings).split('.')[0];
 }
 
 /**

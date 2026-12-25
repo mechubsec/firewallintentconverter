@@ -44,7 +44,7 @@ import {
   planMergedJunosIdentifiers,
 } from '../security/junos-identifiers.js';
 import { canonicalizeJunosSecurityFeatures } from '../security/junos-identifier-catalog.js';
-import { mapInterfaceName, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
+import { mapInterfaceName, mapPhysicalInterface, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateSetOutput } from '../security/junos-output-validation.js';
 import { findPolicyReferenceIssues, findNegationIssues, findUnresolvedServiceGroups } from '../security/policy-reference-integrity.js';
@@ -3049,12 +3049,28 @@ export function tunnelBindInterface(vpn, interfaceMappings) {
 }
 
 /**
- * Source keys are never kept, so each converted VPN has a publicly known key until the user replaces it.
+ * Whether a VPN's IKE policy takes a pre-shared key, which is also the default.
  *
+ * @param {Object} vpn - Intermediate VPN tunnel
+ * @returns {boolean}
+ */
+export function usesPreSharedKey(vpn) {
+  return (vpn.ike_proposal?.auth_method || 'pre-shared-keys') === 'pre-shared-keys';
+}
+
+/**
+ * Source keys and certificates are never kept, so the user has to add them to each converted VPN.
+ *
+ * @param {Object} vpn - Intermediate VPN tunnel
  * @param {string} vpnName - Junos VPN name
  * @returns {Object} Warning
  */
-export function placeholderKeyWarning(vpnName) {
+export function ikeCredentialWarning(vpn, vpnName) {
+  if (!usesPreSharedKey(vpn)) {
+    return createWarning('warning', `vpn/${vpnName}`,
+      `VPN "${vpnName}" authenticates with certificates, which are not converted`,
+      'Load the certificate on the SRX and add it to the IKE policy');
+  }
   return createWarning('warning', `vpn/${vpnName}`,
     `VPN "${vpnName}" has the placeholder pre-shared key CHANGE-ME`,
     'Set your own key on both ends before you commit: anyone can guess the placeholder');
@@ -3264,7 +3280,7 @@ function convertChassisClusterConfig(haConfig, commands, warnings, summary, inte
     const name = (iface.name || '').toLowerCase();
     if (name === 'fab0' || name === 'fab1' || name.includes('fabric')) {
       if (iface.interface) {
-        const memberInterface = mapInterfaceName(iface.interface, interfaceMappings);
+        const memberInterface = mapPhysicalInterface(iface.interface, interfaceMappings);
         commands.push(`set interfaces ${name.startsWith('fab') ? name : 'fab0'} fabric-options member-interfaces ${memberInterface}`);
       }
     } else if (name.includes('ha1') || name.includes('heartbeat') || name.includes('failover') || name.includes('control')) {
@@ -3426,9 +3442,7 @@ function convertMnhaConfig(haConfig, commands, warnings, summary, interfaceMappi
     for (const lg of (haConfig.monitoring.link_groups || [])) {
       if (lg.enabled && lg.interfaces && lg.interfaces.length > 0) {
         for (const iface of lg.interfaces) {
-          const monitorIfl = mapInterfaceName(iface, interfaceMappings);
-          // Extract IFD (physical interface) for monitoring — strip .unit
-          const monitorIfd = monitorIfl.split('.')[0];
+          const monitorIfd = mapPhysicalInterface(iface, interfaceMappings);
           if (!monitoredInterfaces.has(monitorIfd)) {
             monitoredInterfaces.add(monitorIfd);
             // Sanitize interface name for monitor-object name (replace slashes with dashes)
@@ -3670,8 +3684,8 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       emittedPolicies.add(polName);
       const propRef = identifiers.nameForReference(`${ownerPath}.ike_proposal.name`);
       commands.push(`set security ike policy ${polName} proposals ${propRef}`);
-      commands.push(`set security ike policy ${polName} pre-shared-key ascii-text "CHANGE-ME"`);
-      warnings.push(placeholderKeyWarning(vpnName));
+      if (usesPreSharedKey(vpn)) commands.push(`set security ike policy ${polName} pre-shared-key ascii-text "CHANGE-ME"`);
+      warnings.push(ikeCredentialWarning(vpn, vpnName));
     }
 
     // IKE Gateway
@@ -4096,7 +4110,7 @@ function convertQosConfig(qosConfig, commands, warnings, summary, interfaceMappi
       summary.qos_configs_converted = (summary.qos_configs_converted || 0) + 1;
     } else if (qos.type === 'interface-cos') {
       // Interface CoS binding
-      const ifName = mapInterfaceName(qos.interface || 'ge-0/0/0', interfaceMappings);
+      const ifName = mapPhysicalInterface(qos.interface || 'ge-0/0/0', interfaceMappings);
       if (qos.scheduler_map) {
         const schedulerMap = identifiers.nameForReference(`${qosPath}.scheduler_map`);
         commands.push(`set class-of-service interfaces ${ifName} scheduler-map ${schedulerMap}`);
@@ -4134,7 +4148,7 @@ function convertQosConfig(qosConfig, commands, warnings, summary, interfaceMappi
         }
       }
       if (qos.interface) {
-        const ifName = mapInterfaceName(qos.interface, interfaceMappings);
+        const ifName = mapPhysicalInterface(qos.interface, interfaceMappings);
         commands.push(`set class-of-service interfaces ${ifName} scheduler-map ${name}`);
       }
       summary.qos_configs_converted = (summary.qos_configs_converted || 0) + 1;

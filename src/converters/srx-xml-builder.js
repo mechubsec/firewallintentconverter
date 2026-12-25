@@ -10,7 +10,7 @@
  * Phase 2+: Full XML with NAT, routing, VPN, UTM.
  */
 
-import { mapInterfaceName, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
+import { mapInterfaceName, mapPhysicalInterface, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { sanitizeJunosName, mapAppToJunos, hasSpecificService, mapProfileToSrx, createWarning, isPredefEquivalent, normalizeAddressPrefix } from '../parsers/parser-utils.js';
 import {
   setEnum,
@@ -22,7 +22,7 @@ import {
   xmlText,
 } from '../security/junos-serialization.js';
 import { findNegationIssues, findPolicyReferenceIssues, findUnresolvedServiceGroups, isEmittableSchedule } from '../security/policy-reference-integrity.js';
-import { mapAction, mapAuthAlgorithm, placeholderKeyWarning, resolveIkeExternalInterface, tunnelBindInterface } from './srx-converter.js';
+import { ikeCredentialWarning, mapAction, mapAuthAlgorithm, resolveIkeExternalInterface, tunnelBindInterface, usesPreSharedKey } from './srx-converter.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateJunosInput } from '../security/junos-input-validation.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
@@ -2203,7 +2203,7 @@ function buildVpnXml(tunnels, lines, identifierNames, interfaceMappings, warning
       ? identifierNames.definition(`${ownerPath}.name`)
       : identifierNames.generated(ownerPath, 'ipsec-vpn');
     const external = resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings);
-    if (external) warnings.push(placeholderKeyWarning(vpnName));
+    if (external) warnings.push(ikeCredentialWarning(vpn, vpnName));
     return external;
   });
   if (!externalInterfaces.some(Boolean)) return;
@@ -2252,7 +2252,7 @@ function buildVpnXml(tunnels, lines, identifierNames, interfaceMappings, warning
     lines.push('      <policy>');
     lines.push(`        <name>${xmlText(ikePolicyName)}</name>`);
     lines.push(`        <proposals>${xmlText(ikeProposalReference)}</proposals>`);
-    lines.push('        <pre-shared-key><ascii-text>CHANGE-ME</ascii-text></pre-shared-key>');
+    if (usesPreSharedKey(vpn)) lines.push('        <pre-shared-key><ascii-text>CHANGE-ME</ascii-text></pre-shared-key>');
     lines.push('      </policy>');
     lines.push('      <gateway>');
     lines.push(`        <name>${xmlText(gwName)}</name>`);
@@ -2462,7 +2462,7 @@ function buildHaXml(haConfig, lines, interfaceMappings = {}) {
     if ((name === 'fab0' || name === 'fab1') && iface.interface) {
       lines.push('  <interfaces>');
       lines.push(`    <interface><name>${name}</name>`);
-      lines.push(`      <fabric-options><member-interfaces><name>${xmlText(mapInterfaceName(iface.interface, interfaceMappings))}</name></member-interfaces></fabric-options>`);
+      lines.push(`      <fabric-options><member-interfaces><name>${xmlText(mapPhysicalInterface(iface.interface, interfaceMappings))}</name></member-interfaces></fabric-options>`);
       lines.push('    </interface>');
       lines.push('  </interfaces>');
     }
@@ -2525,7 +2525,7 @@ function buildMnhaXml(haConfig, lines, interfaceMappings) {
     for (const lg of (haConfig.monitoring.link_groups || [])) {
       if (lg.enabled && lg.interfaces) {
         for (const iface of lg.interfaces) {
-          lines.push(`        <interface-monitor><name>${xmlText(mapInterfaceName(iface, interfaceMappings))}</name><weight>255</weight></interface-monitor>`);
+          lines.push(`        <interface-monitor><name>${xmlText(mapPhysicalInterface(iface, interfaceMappings))}</name><weight>255</weight></interface-monitor>`);
         }
       }
     }
@@ -2864,7 +2864,7 @@ function buildQosXml(qosConfig, lines, identifierNames, interfaceMappings) {
       lines.push('    </schedulers>');
     } else if (qos.type === 'interface-cos') {
       lines.push('    <interfaces>');
-      lines.push(`      <interface><name>${xmlText(mapInterfaceName(qos.interface, interfaceMappings))}</name>`);
+      lines.push(`      <interface><name>${xmlText(mapPhysicalInterface(qos.interface, interfaceMappings))}</name>`);
       if (qos.scheduler_map) lines.push(`        <scheduler-map>${xmlText(identifierNames.reference(`${qosPath}.scheduler_map`))}</scheduler-map>`);
       if (qos.shaping_rate) lines.push(`        <shaping-rate>${xmlText(qos.shaping_rate)}</shaping-rate>`);
       lines.push('      </interface>');

@@ -66,6 +66,42 @@ describe('interface names in XML and set output', () => {
     },
   );
 
+  it.each([['no mapping', {}, 'ge-0/0/5'], ['a user mapping', { port6: 'ge-0/0/30' }, 'ge-0/0/30']])(
+    'fabric members, monitored interfaces and class of service use the physical port (%s)',
+    async (_label, mappings, port) => {
+      const base = { metadata: {}, security_policies: [], zones: [], interfaces: [] };
+      const cluster = { ...base, ha_config: { enabled: true, ha_interfaces: [{ name: 'fab0', interface: 'port6' }] } };
+      const cos = { ...base, qos_config: [{ type: 'interface-cos', name: 'q', interface: 'port6', shaping_rate: '10m' }] };
+      const profile = { ...base, qos_config: [{ type: 'shaping-profile', name: 'p', interface: 'port6', classes: [{ name: 'c', priority: 'high' }] }] };
+      const mnha = { ...base, ha_config: { enabled: true, ha_mode: 'mnha', monitoring: { link_groups: [{ enabled: true, interfaces: ['port6'] }] } } };
+      const setText = async config => (await convertConfig(config, 'set', mappings)).output.commands.join('\n');
+      const xmlText = async config => (await convertConfig(config, 'xml', mappings)).output.xml;
+      expect(await setText(cluster)).toMatch(new RegExp(`fabric-options member-interfaces ${port}$`, 'm'));
+      expect(await xmlText(cluster)).toContain(`<member-interfaces><name>${port}</name></member-interfaces>`);
+      expect(await setText(cos)).toMatch(new RegExp(`class-of-service interfaces ${port} shaping-rate`));
+      expect(await xmlText(cos)).toMatch(new RegExp(`<class-of-service>[\\s\\S]*<interface><name>${port}</name>`));
+      expect(await setText(profile)).toMatch(new RegExp(`class-of-service interfaces ${port} scheduler-map`));
+      expect(await xmlText(mnha)).not.toContain(`${port}.0`);
+    },
+  );
+
+  it.each(['set', 'xml'])('%s gives a VPN with certificates no pre-shared key', async (format) => {
+    const config = {
+      metadata: {}, security_policies: [], zones: [], interfaces: [{ name: 'port6', ip: '192.0.2.1/24' }],
+      vpn_tunnels: [{
+        name: 'cert', ike_gateway: { name: 'cert-gw', address: '198.51.100.1', external_interface: 'port6' },
+        ike_proposal: { name: 'cert-prop', auth_method: 'rsa-signatures' },
+      }],
+    };
+    const { output } = await convertConfig(config, format);
+    const text = format === 'set' ? output.commands.join('\n') : output.xml;
+    expect(text).toContain('rsa-signatures');
+    expect(text).not.toMatch(/CHANGE-ME|ascii-text/);
+    const messages = output.warnings.map(warning => warning.message).join('\n');
+    expect(messages).not.toContain('CHANGE-ME');
+    expect(messages).toContain('VPN "cert" authenticates with certificates');
+  });
+
   it.each(['set', 'xml'])('%s warns for every VPN that has the placeholder key', async (format) => {
     const vpn = (name, address) => ({ name, ike_gateway: { name: `${name}-gw`, address, external_interface: 'port6' } });
     const config = {
