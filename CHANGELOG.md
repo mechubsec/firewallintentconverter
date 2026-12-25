@@ -75,6 +75,9 @@ OPNsense import has not been checked against a real firewall either.
   placeholder.
 
 ### Security
+- Bump fast-xml-parser from 5.12.0 to 5.12.1 (CVE-2026-141469, moderate).
+  The new OPNsense import runs the affected check on the file you load, so a
+  crafted file could freeze the browser tab.
 - SonicWall access rules are deactivated, with a warning, when they use
   included or excluded users, Geo-IP, country, Botnet, SaaS or IOC filters, a
   source port, a schedule, a missing or incomplete address or service (MAC and
