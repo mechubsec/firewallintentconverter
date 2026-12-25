@@ -8,7 +8,8 @@
 import { detectVendor } from '../../src/parsers/parser-utils.js';
 import { normalizeConversionOutput } from '../../src/conversion/conversion-output.js';
 import { redactConfigSecrets } from './secret-detection.js';
-import { hiddenTextRefusal, isAddressLiteral, replaceAddresses } from './address-map.js';
+import { hiddenTextRefusal, replaceAddresses } from './address-map.js';
+import { replaceNames } from './name-map.js';
 
 function normalizeEngineOutput(output, format) {
   if (format === 'set' && Array.isArray(output?.commands)) {
@@ -162,22 +163,6 @@ export async function mergeConvert(configSlots, crossLsLinks = [], format = 'set
 // sanitizeConfig  (replaces POST /api/sanitize)
 // ---------------------------------------------------------------------------
 
-/** Zone names that should never be sanitized. */
-const ZONE_SKIP = new Set(['any', 'global', 'local', 'self']);
-
-/** Built-in service / object names that should never be sanitized. */
-const BUILTIN_SKIP = new Set([
-  'any', 'all', 'none', 'tcp', 'udp', 'icmp', 'http', 'https', 'ssh', 'ftp',
-  'dns', 'smtp', 'snmp', 'bgp', 'ospf', 'ldap', 'ntp', 'dhcp', 'tftp',
-  'pop3', 'imap', 'sip', 'rtsp', 'gre', 'ipsec', 'l2tp', 'pptp', 'ping',
-  'traceroute',
-  // FortiGate: "config firewall address" + newline + "edit" looks like "address <name>".
-  'edit',
-]);
-
-/** Structural interface names — hardware-oriented, not topology-revealing. */
-const STRUCTURAL_INTF_RE = /^(port\d+|wan\d*|lan\d*|dmz\d*|mgmt\d*|lo\d*|loopback\d*|ge-\d+\/\d+\/\d+|xe-\d+\/\d+\/\d+|et-\d+\/\d+\/\d+|ae\d+|irb\d*|vlan\d*|st\d+|reth\d+|em\d+|fxp\d+|me\d+|management\d*|ethernet\d*|gigabitethernet\d*|fastethernet\d*|tengigabitethernet\d*|tunnel\d*|bvi\d*|null\d*|any|self)$/i;
-
 /** Elements whose `<rule>` children are named only by their description. */
 const OPNSENSE_RULE_PARENTS = new Set([
   'opnsense/filter', 'opnsense/nat', 'opnsense/nat/outbound',
@@ -263,25 +248,13 @@ export function sanitizeConfig(configText, otherTables = []) {
     community: secretResult.counts.community,
     cert: secretResult.counts.cert,
     user: 0, host: 0, bgp: 0,
-    device_hostname: 0, domain: 0, zone: 0, object: 0,
-    email: 0, url: 0, description: 0, interface: 0,
+    device_hostname: 0, domain: 0,
+    email: 0, url: 0, description: 0,
   };
-
-  // Name placeholders continue after those of other merge slots, but a name that another slot
-  // also has keeps its placeholder: links between logical systems are found by zone name.
-  const shared = new Map();
-  for (const { type, placeholder, original } of otherTables.flat()) {
-    if (type !== 'zone' && type !== 'object' && type !== 'interface') continue;
-    shared.set(`${type}/${original}`, placeholder);
-    counter[type] = Math.max(counter[type], Number(placeholder.slice(placeholder.lastIndexOf('-') + 1)) + 1);
-  }
 
   // Deterministic maps — same input always gets the same placeholder.
   const domainMap = new Map();
   const emailMap = new Map();
-  const zoneMap = new Map();
-  const objectMap = new Map();
-  const interfaceMap = new Map();
 
   let sanitized = secretResult.text;
 
@@ -297,38 +270,6 @@ export function sanitizeConfig(configText, otherTables = []) {
     const placeholder = `example-${idx}.net`;
     domainMap.set(original, placeholder);
     replacements.push({ type: 'domain', placeholder, original });
-    return placeholder;
-  };
-
-  const getOrCreateZone = (original) => {
-    if (ZONE_SKIP.has(original.toLowerCase())) return null;
-    if (isSanitized(original)) return null;
-    if (zoneMap.has(original)) return zoneMap.get(original);
-    const placeholder = shared.get(`zone/${original}`) ?? `zone-${counter.zone++}`;
-    zoneMap.set(original, placeholder);
-    replacements.push({ type: 'zone', placeholder, original, restore: true });
-    return placeholder;
-  };
-
-  const getOrCreateObject = (original) => {
-    if (BUILTIN_SKIP.has(original.toLowerCase())) return null;
-    if (isSanitized(original)) return null;
-    // PAN-OS names interface addresses in <entry name="...">: those are values, not objects.
-    if (isAddressLiteral(original)) return null;
-    if (objectMap.has(original)) return objectMap.get(original);
-    const placeholder = shared.get(`object/${original}`) ?? `obj-${counter.object++}`;
-    objectMap.set(original, placeholder);
-    replacements.push({ type: 'object', placeholder, original, restore: true });
-    return placeholder;
-  };
-
-  const getOrCreateInterface = (original) => {
-    if (STRUCTURAL_INTF_RE.test(original)) return null;
-    if (isSanitized(original)) return null;
-    if (interfaceMap.has(original)) return interfaceMap.get(original);
-    const placeholder = shared.get(`interface/${original}`) ?? `intf-${counter.interface++}`;
-    interfaceMap.set(original, placeholder);
-    replacements.push({ type: 'interface', placeholder, original, restore: true });
     return placeholder;
   };
 
@@ -684,219 +625,12 @@ export function sanitizeConfig(configText, otherTables = []) {
   for (const entry of addresses.replacements) replacements.push(entry);
 
   // ==========================================================================
-  // PASS 17: Zone names
+  // PASS 17: Zone, interface and object names (see name-map.js)
   // ==========================================================================
 
-  // ASA: nameif <zone>
-  sanitized = sanitized.replace(
-    /(nameif\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateZone(value);
-      return rep ? `${prefix}${rep}` : match;
-    }
-  );
-
-  // ASA: access-group ... in interface <zone>
-  sanitized = sanitized.replace(
-    /(access-group\s+\S+\s+in\s+interface\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateZone(value);
-      return rep ? `${prefix}${rep}` : match;
-    }
-  );
-
-  // FortiGate: set srcintf "zone", set dstintf "zone", set associated-interface "zone"
-  sanitized = sanitized.replace(
-    /^(\s*set\s+(?:srcintf|dstintf|associated-interface)\s+)((?:"[^"]+"\s*)+)$/gm,
-    (match, prefix, quotedBlock) => {
-      const replaced = quotedBlock.replace(/"([^"]+)"/g, (qm, name) => {
-        const rep = getOrCreateZone(name);
-        return rep ? `"${rep}"` : qm;
-      });
-      return `${prefix}${replaced}`;
-    }
-  );
-
-  // FortiGate: config system zone → edit "zone"
-  sanitized = sanitized.replace(
-    /(config\s+system\s+zone[\s\S]*?edit\s+)"([^"]+)"/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateZone(value);
-      return rep ? `${prefix}"${rep}"` : match;
-    }
-  );
-
-  // PAN-OS: <zone><entry name="zone">
-  sanitized = sanitized.replace(
-    /(<zone>\s*<entry\s+name=")([^"]+)(")/gi,
-    (match, prefix, value, suffix) => {
-      const rep = getOrCreateZone(value);
-      return rep ? `${prefix}${rep}${suffix}` : match;
-    }
-  );
-
-  // PAN-OS: <to><member>zone</member>, <from><member>zone</member>
-  sanitized = sanitized.replace(
-    /(<(?:to|from)>\s*<member>)([^<]+)(<\/member>)/gi,
-    (match, open, value, close) => {
-      const rep = getOrCreateZone(value.trim());
-      return rep ? `${open}${rep}${close}` : match;
-    }
-  );
-
-  // SRX: security-zone <name>, from-zone <name>, to-zone <name>
-  sanitized = sanitized.replace(
-    /((?:security-zone|from-zone|to-zone)\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const clean = value.replace(/[{;]$/, '');
-      const rep = getOrCreateZone(clean);
-      if (!rep) return match;
-      const trail = value.endsWith('{') ? ' {' : value.endsWith(';') ? ';' : '';
-      return `${prefix}${rep}${trail}`;
-    }
-  );
-
-  // ==========================================================================
-  // PASS 18: Interface names
-  // ==========================================================================
-
-  // FortiGate: set interface "name"
-  sanitized = sanitized.replace(
-    /(set\s+interface\s+)"([^"]+)"/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateInterface(value);
-      return rep ? `${prefix}"${rep}"` : match;
-    }
-  );
-
-  // PAN-OS: <interface><entry name="name">
-  sanitized = sanitized.replace(
-    /(<interface>\s*<entry\s+name=")([^"]+)(")/gi,
-    (match, prefix, value, suffix) => {
-      const rep = getOrCreateInterface(value);
-      return rep ? `${prefix}${rep}${suffix}` : match;
-    }
-  );
-
-  // SRX: set interfaces <name> unit ...
-  sanitized = sanitized.replace(
-    /(set\s+interfaces\s+)(\S+)(\s+unit)/gi,
-    (match, prefix, value, suffix) => {
-      const rep = getOrCreateInterface(value);
-      return rep ? `${prefix}${rep}${suffix}` : match;
-    }
-  );
-
-  // ==========================================================================
-  // PASS 19: Object / group names
-  // ==========================================================================
-
-  // ASA: object network <name>, object-group network <name>, object service <name>
-  sanitized = sanitized.replace(
-    /(object(?:-group)?\s+(?:network|service)\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateObject(value);
-      return rep ? `${prefix}${rep}` : match;
-    }
-  );
-
-  // ASA: access-list <name>, access-group <name>
-  sanitized = sanitized.replace(
-    /(access-(?:list|group)\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateObject(value);
-      return rep ? `${prefix}${rep}` : match;
-    }
-  );
-
-  // FortiGate: config firewall address/addrgrp/service/vip → edit "name"
-  sanitized = sanitized.replace(
-    /(config\s+firewall\s+(?:address|addrgrp|service\s+custom|service\s+group|vip|ippool)[\s\S]*?edit\s+)"([^"]+)"/gi,
-    (match, prefix, value) => {
-      const rep = getOrCreateObject(value);
-      return rep ? `${prefix}"${rep}"` : match;
-    }
-  );
-
-  // FortiGate: set srcaddr/dstaddr/service "name1" "name2" (multi-value)
-  sanitized = sanitized.replace(
-    /^(\s*set\s+(?:srcaddr|dstaddr|service|poolname|groups|member)\s+)((?:"[^"]+"\s*)+)$/gm,
-    (match, prefix, quotedBlock) => {
-      const replaced = quotedBlock.replace(/"([^"]+)"/g, (qm, name) => {
-        const rep = getOrCreateObject(name);
-        return rep ? `"${rep}"` : qm;
-      });
-      return `${prefix}${replaced}`;
-    }
-  );
-
-  // PAN-OS: <address|address-group|service|service-group><entry name="name">
-  sanitized = sanitized.replace(
-    /(<(?:address|address-group|service|service-group|application-group|tag)>\s*<entry\s+name=")([^"]+)(")/gi,
-    (match, prefix, value, suffix) => {
-      const rep = getOrCreateObject(value);
-      return rep ? `${prefix}${rep}${suffix}` : match;
-    }
-  );
-
-  // PAN-OS: <source><member>name</member>, <destination><member>name</member>
-  sanitized = sanitized.replace(
-    /(<(?:source|destination|source-user|tag)>\s*<member>)([^<]+)(<\/member>)/gi,
-    (match, open, value, close) => {
-      const rep = getOrCreateObject(value.trim());
-      return rep ? `${open}${rep}${close}` : match;
-    }
-  );
-
-  // SRX: address-set <name>, address <name> (address-set first to avoid partial match)
-  sanitized = sanitized.replace(
-    /(address-set\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const clean = value.replace(/[{;]$/, '');
-      const rep = getOrCreateObject(clean);
-      if (!rep) return match;
-      const trail = value.endsWith('{') ? ' {' : value.endsWith(';') ? ';' : '';
-      return `${prefix}${rep}${trail}`;
-    }
-  );
-
-  sanitized = sanitized.replace(
-    // A quote that closes a surrounding JSON string is not part of the name.
-    /((?:^|\s)address\s+)("[^\s"]*"?|[^\s"]+)/gim,
-    (match, prefix, value) => {
-      const clean = value.replace(/[{;]$/, '');
-      // Skip IP addresses and CIDR notation — this isn't an object name
-      if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(clean)) return match;
-      const rep = getOrCreateObject(clean);
-      if (!rep) return match;
-      const trail = value.endsWith('{') ? ' {' : value.endsWith(';') ? ';' : '';
-      return `${prefix}${rep}${trail}`;
-    }
-  );
-
-  // SRX: application-set / application
-  sanitized = sanitized.replace(
-    /(application-set\s+)(\S+)/gi,
-    (match, prefix, value) => {
-      const clean = value.replace(/[{;]$/, '');
-      const rep = getOrCreateObject(clean);
-      if (!rep) return match;
-      const trail = value.endsWith('{') ? ' {' : value.endsWith(';') ? ';' : '';
-      return `${prefix}${rep}${trail}`;
-    }
-  );
-
-  sanitized = sanitized.replace(
-    // A quote that closes a surrounding JSON string is not part of the name.
-    /((?:^|\s)application\s+)("[^\s"]*"?|[^\s"]+)/gim,
-    (match, prefix, value) => {
-      const clean = value.replace(/[{;]$/, '');
-      const rep = getOrCreateObject(clean);
-      if (!rep) return match;
-      const trail = value.endsWith('{') ? ' {' : value.endsWith(';') ? ';' : '';
-      return `${prefix}${rep}${trail}`;
-    }
-  );
+  const names = replaceNames(sanitized, otherTables);
+  sanitized = names.text;
+  for (const entry of names.replacements) replacements.push(entry);
 
   // ==========================================================================
   // Return
@@ -916,15 +650,15 @@ export function sanitizeConfig(configText, otherTables = []) {
       bgpAS: counter.bgp,
       deviceHostnames: counter.device_hostname,
       domains: counter.domain,
-      zones: counter.zone,
-      objects: counter.object,
+      zones: names.counts.zone,
+      objects: names.counts.object,
       privateIPs: addresses.counts.privateIPs,
       ipv6s: addresses.counts.ipv6s,
       emails: counter.email,
       urls: counter.url,
       descriptions: counter.description,
-      interfaces: counter.interface,
-      total: replacements.length,
+      interfaces: names.counts.interface,
+      total: replacements.filter(entry => entry.type !== 'shown_name').length,
     },
   };
 }

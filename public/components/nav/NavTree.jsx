@@ -131,7 +131,7 @@ export default function NavTree({ collapsed }) {
   const { intermediateConfig, isSanitized, sanitizationTable } = cfg;
   const { convertWarnings } = conv;
   const { editTab } = ui;
-  const sanitizedCount = (isSanitized && sanitizationTable?.length) || 0;
+  const sanitizedCount = (isSanitized && sanitizationTable?.filter(entry => entry.type !== 'shown_name').length) || 0;
 
   // Restore expanded groups from localStorage, default to all expanded
   const [expandedGroups, setExpandedGroups] = useState(() => {
