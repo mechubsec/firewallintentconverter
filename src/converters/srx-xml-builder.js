@@ -10,7 +10,7 @@
  * Phase 2+: Full XML with NAT, routing, VPN, UTM.
  */
 
-import { separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
+import { mapInterfaceName, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
 import { sanitizeJunosName, mapAppToJunos, hasSpecificService, mapProfileToSrx, createWarning, isPredefEquivalent, normalizeAddressPrefix } from '../parsers/parser-utils.js';
 import {
   setEnum,
@@ -22,7 +22,7 @@ import {
   xmlText,
 } from '../security/junos-serialization.js';
 import { findNegationIssues, findPolicyReferenceIssues, findUnresolvedServiceGroups, isEmittableSchedule } from '../security/policy-reference-integrity.js';
-import { mapAction, mapAuthAlgorithm, resolveIkeExternalInterface, tunnelBindInterface } from './srx-converter.js';
+import { mapAction, mapAuthAlgorithm, placeholderKeyWarning, resolveIkeExternalInterface, tunnelBindInterface } from './srx-converter.js';
 import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
 import { validateJunosInput } from '../security/junos-input-validation.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
@@ -78,8 +78,9 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
     )),
   };
   const lagResolution = resolveLagInterfaces(config, interfaceMappings);
-  interfaceMappings = lagResolution.interfaceMappings;
-  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings];
+  const ports = separateInterfacePorts(config, lagResolution.interfaceMappings);
+  interfaceMappings = ports.interfaceMappings;
+  const warnings = [...identifiers.warnings, ...lagResolution.warnings, ...separated.warnings, ...ports.warnings];
   const summary = {
     identifier_collisions_resolved: identifiers.collisionCount,
   };
@@ -179,17 +180,16 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
   lines.push(`${indent}</security>`);
 
   // Routing (static routes, BGP, OSPF)
-  buildRoutingXml(config, lines, identifierNames);
+  buildRoutingXml(config, lines, identifierNames, interfaceMappings);
 
   // Chassis Cluster / HA
-  buildHaXml(config.ha_config, lines);
+  buildHaXml(config.ha_config, lines, interfaceMappings);
 
   // Security Screens
   buildScreenXml(config.screen_config, lines, identifierNames);
 
   // VPN / IPsec
-  // Only the VPN guesses ports; everything else keeps source names until the user maps them.
-  buildVpnXml(config.vpn_tunnels, lines, identifierNames, separateInterfacePorts(config, interfaceMappings).interfaceMappings, warnings);
+  buildVpnXml(config.vpn_tunnels, lines, identifierNames, interfaceMappings, warnings);
 
   // Syslog
   buildSyslogXml(config.syslog_config, lines);
@@ -201,10 +201,10 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
   buildAaaXml(config.aaa_config, lines, identifierNames);
 
   // DHCP
-  buildDhcpXml(config.dhcp_config, lines, identifierNames);
+  buildDhcpXml(config.dhcp_config, lines, identifierNames, interfaceMappings);
 
   // QoS / CoS
-  buildQosXml(config.qos_config, lines, identifierNames);
+  buildQosXml(config.qos_config, lines, identifierNames, interfaceMappings);
 
   // L2 / Bridge Domains / Virtual-Wire
   buildL2Xml(config, lines, interfaceMappings, identifierNames);
@@ -264,22 +264,6 @@ export function buildSrxXml(config, interfaceMappings = {}, targetContext = null
 // Zone XML Builder
 // ---------------------------------------------------------------------------
 
-/**
- * Maps a source interface to the name emitted on a security-zone `interfaces`
- * line: user mapping if present (unit .0 appended), else the name as-is.
- */
-function mapZoneInterfaceName(iface, interfaceMappings = {}) {
-  if (interfaceMappings[iface]) {
-    return interfaceMappings[iface].includes('.') ? interfaceMappings[iface] : `${interfaceMappings[iface]}.0`;
-  }
-  const base = iface.split('.')[0];
-  if (interfaceMappings[base]) {
-    const unit = iface.includes('.') ? iface.split('.')[1] : '0';
-    return `${interfaceMappings[base].split('.')[0]}.${unit}`;
-  }
-  return iface;
-}
-
 function hostInboundXml(access, element, warnings, pad) {
   const { services, protocols } = hostInboundEntries(access, element, warnings);
   if (services.length === 0 && protocols.length === 0) return [];
@@ -312,7 +296,7 @@ function buildZonesXml(zones, lines, interfaceMappings = {}, identifierNames, wa
     }
     lines.push(...hostInboundXml(zone.host_inbound_traffic, `zones/${name}`, warnings, '        '));
     for (const iface of zone.interfaces || []) {
-      const srxIface = mapZoneInterfaceName(iface, interfaceMappings);
+      const srxIface = mapInterfaceName(iface, interfaceMappings);
       lines.push(`        <interfaces>`);
       lines.push(`          <name>${xmlText(srxIface)}</name>`);
       lines.push(...hostInboundXml(zone.interface_host_inbound_traffic?.[iface], `zones/${name}/${srxIface}`, warnings, '          '));
@@ -742,8 +726,7 @@ function buildNatXml(config, lines, warnings, identifierNames, interfaceMappings
     addressGroups: config.address_groups,
     zones: config.zones,
     interfaces: config.interfaces,
-    // XML keeps source interface names unless mapped, so NAT names them the same way.
-    mapInterface: name => mapZoneInterfaceName(name, interfaceMappings),
+    mapInterface: name => mapInterfaceName(name, interfaceMappings),
     naming: identifierNames,
   });
   if (!plan) return;
@@ -1698,7 +1681,7 @@ function buildAdditionalBgpBodyXml(bgp, bgpIndex, lines, indent, identifierNames
   }
 }
 
-function buildOspfRecordXml(ospf, ospfIndex, field, lines, indent, identifierNames) {
+function buildOspfRecordXml(ospf, ospfIndex, field, lines, indent, identifierNames, interfaceMappings) {
   const protocol = field === 'ospf3_config' ? 'ospf3' : 'ospf';
   const role = protocol === 'ospf3'
     ? 'ospf3-redistribution-policy'
@@ -1721,7 +1704,7 @@ function buildOspfRecordXml(ospf, ospfIndex, field, lines, indent, identifierNam
     }
     for (const iface of area.interfaces || []) {
       lines.push(`${indent}    <interface>`);
-      lines.push(`${indent}      <name>${xmlText(iface.name)}</name>`);
+      lines.push(`${indent}      <name>${xmlText(mapInterfaceName(iface.name, interfaceMappings))}</name>`);
       if (iface.cost != null) lines.push(`${indent}      <metric>${iface.cost}</metric>`);
       if (iface.hello_interval != null) lines.push(`${indent}      <hello-interval>${iface.hello_interval}</hello-interval>`);
       if (iface.dead_interval != null) lines.push(`${indent}      <dead-interval>${iface.dead_interval}</dead-interval>`);
@@ -1755,7 +1738,7 @@ function buildOspfRecordXml(ospf, ospfIndex, field, lines, indent, identifierNam
   lines.push(`${indent}</${protocol}>`);
 }
 
-function buildRoutingXml(config, lines, identifierNames) {
+function buildRoutingXml(config, lines, identifierNames, interfaceMappings) {
   const routes = config.static_routes || [];
   const bgpConfigs = config.bgp_config || [];
   const ospfConfigs = config.ospf_config || [];
@@ -1910,12 +1893,12 @@ function buildRoutingXml(config, lines, identifierNames) {
 
     for (const ospf of globalOspfs) {
       buildOspfRecordXml(
-        ospf, ospfConfigs.indexOf(ospf), 'ospf_config', lines, '    ', identifierNames,
+        ospf, ospfConfigs.indexOf(ospf), 'ospf_config', lines, '    ', identifierNames, interfaceMappings,
       );
     }
     for (const ospf3 of globalOspf3s) {
       buildOspfRecordXml(
-        ospf3, ospf3Configs.indexOf(ospf3), 'ospf3_config', lines, '    ', identifierNames,
+        ospf3, ospf3Configs.indexOf(ospf3), 'ospf3_config', lines, '    ', identifierNames, interfaceMappings,
       );
     }
 
@@ -1940,7 +1923,7 @@ function buildRoutingXml(config, lines, identifierNames) {
   // Switch-options (for EVPN/VxLAN — vtep-source-interface, route-distinguisher, vrf-target)
   if (globalEvpn && globalEvpn.route_distinguisher) {
     lines.push('  <switch-options>');
-    lines.push(`    <vtep-source-interface>${xmlText(globalEvpn.vtep_source_interface || 'lo0.0')}</vtep-source-interface>`);
+    lines.push(`    <vtep-source-interface>${xmlText(mapInterfaceName(globalEvpn.vtep_source_interface || 'lo0.0', interfaceMappings))}</vtep-source-interface>`);
     lines.push(`    <route-distinguisher>`);
     lines.push(`      <rd-type>${xmlText(globalEvpn.route_distinguisher)}</rd-type>`);
     lines.push(`    </route-distinguisher>`);
@@ -2119,12 +2102,12 @@ function buildRoutingXml(config, lines, identifierNames) {
         }
         for (const ospf of instOspfs) {
           buildOspfRecordXml(
-            ospf, ospfConfigs.indexOf(ospf), 'ospf_config', lines, '        ', identifierNames,
+            ospf, ospfConfigs.indexOf(ospf), 'ospf_config', lines, '        ', identifierNames, interfaceMappings,
           );
         }
         for (const ospf3 of instOspf3s) {
           buildOspfRecordXml(
-            ospf3, ospf3Configs.indexOf(ospf3), 'ospf3_config', lines, '        ', identifierNames,
+            ospf3, ospf3Configs.indexOf(ospf3), 'ospf3_config', lines, '        ', identifierNames, interfaceMappings,
           );
         }
         if (instEvpn) {
@@ -2219,7 +2202,9 @@ function buildVpnXml(tunnels, lines, identifierNames, interfaceMappings, warning
     const vpnName = vpn.name
       ? identifierNames.definition(`${ownerPath}.name`)
       : identifierNames.generated(ownerPath, 'ipsec-vpn');
-    return resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings);
+    const external = resolveIkeExternalInterface(vpn, interfaceMappings, vpnName, warnings);
+    if (external) warnings.push(placeholderKeyWarning(vpnName));
+    return external;
   });
   if (!externalInterfaces.some(Boolean)) return;
 
@@ -2434,11 +2419,11 @@ function buildScreenXml(screens, lines, identifierNames) {
   lines.push('  </security>');
 }
 
-function buildHaXml(haConfig, lines) {
+function buildHaXml(haConfig, lines, interfaceMappings = {}) {
   if (!haConfig || !haConfig.enabled) return;
 
   if (haConfig.ha_type === 'mnha') {
-    buildMnhaXml(haConfig, lines);
+    buildMnhaXml(haConfig, lines, interfaceMappings);
     return;
   }
 
@@ -2477,7 +2462,7 @@ function buildHaXml(haConfig, lines) {
     if ((name === 'fab0' || name === 'fab1') && iface.interface) {
       lines.push('  <interfaces>');
       lines.push(`    <interface><name>${name}</name>`);
-      lines.push(`      <fabric-options><member-interfaces><name>${xmlText(iface.interface)}</name></member-interfaces></fabric-options>`);
+      lines.push(`      <fabric-options><member-interfaces><name>${xmlText(mapInterfaceName(iface.interface, interfaceMappings))}</name></member-interfaces></fabric-options>`);
       lines.push('    </interface>');
       lines.push('  </interfaces>');
     }
@@ -2487,7 +2472,7 @@ function buildHaXml(haConfig, lines) {
   lines.push('  <!-- NOTE: Review chassis cluster config for target hardware -->');
 }
 
-function buildMnhaXml(haConfig, lines) {
+function buildMnhaXml(haConfig, lines, interfaceMappings) {
   const localId = haConfig.local_id || 1;
   const peerId = haConfig.peer_id || 2;
 
@@ -2509,7 +2494,7 @@ function buildMnhaXml(haConfig, lines) {
     lines.push(`        <peer-ip>${xmlText(haConfig.peer_ip)}</peer-ip>`);
   }
   if (haConfig.icl_interface) {
-    lines.push(`        <interface>${xmlText(haConfig.icl_interface)}</interface>`);
+    lines.push(`        <interface>${xmlText(mapInterfaceName(haConfig.icl_interface, interfaceMappings))}</interface>`);
   }
   if (haConfig.vpn_profile) {
     lines.push(`        <vpn-profile>${xmlText(haConfig.vpn_profile)}</vpn-profile>`);
@@ -2540,7 +2525,7 @@ function buildMnhaXml(haConfig, lines) {
     for (const lg of (haConfig.monitoring.link_groups || [])) {
       if (lg.enabled && lg.interfaces) {
         for (const iface of lg.interfaces) {
-          lines.push(`        <interface-monitor><name>${xmlText(iface)}</name><weight>255</weight></interface-monitor>`);
+          lines.push(`        <interface-monitor><name>${xmlText(mapInterfaceName(iface, interfaceMappings))}</name><weight>255</weight></interface-monitor>`);
         }
       }
     }
@@ -2762,7 +2747,7 @@ function buildAaaXml(aaaConfig, lines, identifierNames) {
 // DHCP XML Builder
 // ---------------------------------------------------------------------------
 
-function buildDhcpXml(dhcpConfig, lines, identifierNames) {
+function buildDhcpXml(dhcpConfig, lines, identifierNames, interfaceMappings) {
   if (!dhcpConfig || dhcpConfig.length === 0) return;
 
   let hasRelay = false;
@@ -2780,7 +2765,7 @@ function buildDhcpXml(dhcpConfig, lines, identifierNames) {
     lines.push('      <bootp>');
     for (const cfg of dhcpConfig) {
       if (cfg.type !== 'relay') continue;
-      const iface = cfg.interface || 'ge-0/0/0.0';
+      const iface = mapInterfaceName(cfg.interface || 'ge-0/0/0.0', interfaceMappings);
       lines.push(`        <interface><name>${xmlText(iface)}</name>`);
       for (const srv of (cfg.servers || [])) {
         lines.push(`          <server>${xmlText(srv)}</server>`);
@@ -2862,7 +2847,7 @@ function qosAmountXml(value) {
   return percent ? `<percent>${percent[1]}</percent>` : xmlText(value);
 }
 
-function buildQosXml(qosConfig, lines, identifierNames) {
+function buildQosXml(qosConfig, lines, identifierNames, interfaceMappings) {
   if (!qosConfig || qosConfig.length === 0) return;
 
   lines.push('  <class-of-service>');
@@ -2879,7 +2864,7 @@ function buildQosXml(qosConfig, lines, identifierNames) {
       lines.push('    </schedulers>');
     } else if (qos.type === 'interface-cos') {
       lines.push('    <interfaces>');
-      lines.push(`      <interface><name>${xmlText(qos.interface)}</name>`);
+      lines.push(`      <interface><name>${xmlText(mapInterfaceName(qos.interface, interfaceMappings))}</name>`);
       if (qos.scheduler_map) lines.push(`        <scheduler-map>${xmlText(identifierNames.reference(`${qosPath}.scheduler_map`))}</scheduler-map>`);
       if (qos.shaping_rate) lines.push(`        <shaping-rate>${xmlText(qos.shaping_rate)}</shaping-rate>`);
       lines.push('      </interface>');
@@ -2952,7 +2937,7 @@ function buildL2Xml(config, lines, interfaceMappings = {}, identifierNames) {
     lines.push(`      <name>${xmlText(bdName)}</name>`);
     lines.push('      <domain-type>bridge</domain-type>');
     if (bd.vlan_id) lines.push(`      <vlan-id>${xmlText(String(bd.vlan_id))}</vlan-id>`);
-    if (bd.irb_interface) lines.push(`      <routing-interface>${xmlText(bd.irb_interface)}</routing-interface>`);
+    if (bd.irb_interface) lines.push(`      <routing-interface>${xmlText(mapInterfaceName(bd.irb_interface, interfaceMappings))}</routing-interface>`);
     lines.push('    </domain>');
   }
 
@@ -2980,16 +2965,7 @@ function buildL2Xml(config, lines, interfaceMappings = {}, identifierNames) {
     const vw = vwirePairs[vwireIndex];
     const bdName = identifierNames.generated(`vwire_pairs[${vwireIndex}]`, 'vwire-bridge-domain');
     for (const srcIf of [vw.interface1, vw.interface2]) {
-      let srxName = srcIf;
-      if (interfaceMappings[srcIf]) {
-        srxName = interfaceMappings[srcIf];
-        if (!srxName.includes('.')) srxName += '.0';
-      } else {
-        const base = srcIf.split('.')[0];
-        if (interfaceMappings[base]) {
-          srxName = `${interfaceMappings[base].split('.')[0]}.0`;
-        }
-      }
+      const srxName = mapInterfaceName(srcIf, interfaceMappings);
       // Only emit if actually mapped (not the original name)
       const origNorm = srcIf.includes('.') ? srcIf : `${srcIf}.0`;
       if (srxName !== origNorm) {
@@ -2999,10 +2975,8 @@ function buildL2Xml(config, lines, interfaceMappings = {}, identifierNames) {
   }
   for (let interfaceIndex = 0; interfaceIndex < l2Interfaces.length; interfaceIndex += 1) {
     const l2if = l2Interfaces[interfaceIndex];
-    const parts = l2if.name.match(/^(.+?)\.(\d+)$/);
-    const srxName = parts ? l2if.name : `${l2if.name}.0`;
     bridgeInterfaces.push({
-      srxName,
+      srxName: mapInterfaceName(l2if.name, interfaceMappings),
       bdName: l2if.bridge_domain
         ? identifierNames.reference(`l2_interfaces[${interfaceIndex}].bridge_domain`)
         : null,
@@ -3427,19 +3401,7 @@ function buildInterfaceAddressesXml(interfaces, lines, interfaceMappings = {}, i
   lines.push(`${indent}<interfaces>`);
 
   const resolved = withAddrs.map((iface) => {
-    // Map source interface name to SRX name
-    let srxName = iface.name || '';
-    if (interfaceMappings[srxName]) {
-      srxName = interfaceMappings[srxName];
-      if (!srxName.includes('.')) srxName += '.0';
-    } else {
-      const base = srxName.split('.')[0];
-      const unit = srxName.includes('.') ? srxName.split('.')[1] : null;
-      if (interfaceMappings[base]) {
-        srxName = `${interfaceMappings[base].split('.')[0]}.${unit || '0'}`;
-      }
-    }
-    const [baseName, unitNum = '0'] = srxName.split('.');
+    const [baseName, unitNum = '0'] = mapInterfaceName(iface.name || '', interfaceMappings).split('.');
     return { iface, baseName, unitNum };
   });
 

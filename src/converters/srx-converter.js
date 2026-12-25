@@ -3049,6 +3049,18 @@ export function tunnelBindInterface(vpn, interfaceMappings) {
 }
 
 /**
+ * Source keys are never kept, so each converted VPN has a publicly known key until the user replaces it.
+ *
+ * @param {string} vpnName - Junos VPN name
+ * @returns {Object} Warning
+ */
+export function placeholderKeyWarning(vpnName) {
+  return createWarning('warning', `vpn/${vpnName}`,
+    `VPN "${vpnName}" has the placeholder pre-shared key CHANGE-ME`,
+    'Set your own key on both ends before you commit: anyone can guess the placeholder');
+}
+
+/**
  * Finds the SRX external-interface for a VPN's IKE gateway, and warns when
  * there is none (the VPN must then be left out) or when it had to be assumed.
  *
@@ -3659,6 +3671,7 @@ function convertVpnTunnels(tunnels, commands, warnings, summary, interfaceMappin
       const propRef = identifiers.nameForReference(`${ownerPath}.ike_proposal.name`);
       commands.push(`set security ike policy ${polName} proposals ${propRef}`);
       commands.push(`set security ike policy ${polName} pre-shared-key ascii-text "CHANGE-ME"`);
+      warnings.push(placeholderKeyWarning(vpnName));
     }
 
     // IKE Gateway
