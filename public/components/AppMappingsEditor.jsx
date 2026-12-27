@@ -575,8 +575,8 @@ const selectStyle = { ...inputStyle };
 const primaryBtn = {
   padding: '6px 14px',
   fontSize: 12,
-  background: 'var(--accent)',
-  color: 'var(--bg-primary)',
+  background: 'var(--orange)',
+  color: 'var(--ink-0)',
   border: 'none',
   borderRadius: 4,
   cursor: 'pointer',

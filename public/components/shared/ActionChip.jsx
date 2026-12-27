@@ -13,10 +13,10 @@ const ACTION_COLORS = {
   deny:         { bg: 'var(--error)',   fg: '#fff' },
   drop:         { bg: 'var(--error)',   fg: '#fff' },
   block:        { bg: 'var(--error)',   fg: '#fff' },
-  reject:       { bg: 'var(--warning)', fg: '#000' },
-  'reset-both':   { bg: 'var(--warning)', fg: '#000' },
-  'reset-client': { bg: 'var(--warning)', fg: '#000' },
-  'reset-server': { bg: 'var(--warning)', fg: '#000' },
+  reject:       { bg: 'var(--warning)', fg: 'var(--bg-primary)' },
+  'reset-both':   { bg: 'var(--warning)', fg: 'var(--bg-primary)' },
+  'reset-client': { bg: 'var(--warning)', fg: 'var(--bg-primary)' },
+  'reset-server': { bg: 'var(--warning)', fg: 'var(--bg-primary)' },
 };
 
 const DEFAULT_COLOR = { bg: 'var(--bg-tertiary)', fg: 'var(--text-muted)' };

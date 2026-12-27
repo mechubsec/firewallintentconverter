@@ -189,7 +189,7 @@
 
 .nav-item.nav-review-pending .nav-badge {
   color: var(--accent);
-  background: rgba(77, 208, 200, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
 .nav-group-header.nav-review-done {

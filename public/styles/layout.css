@@ -44,7 +44,7 @@
 
 .brand-mark {
   width: 28px;
-  height: 28px;
+  height: auto;
   flex: 0 0 28px;
 }
 
@@ -61,10 +61,6 @@
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.045em;
-}
-
-.brand-intent {
-  color: var(--model-text);
 }
 
 .brand-endorsement {

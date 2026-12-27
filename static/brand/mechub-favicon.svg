@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="Mechub mark">
-  <rect width="120" height="120" rx="18" fill="#0B0D12"/>
-  <path d="M18,96 L18,32 L60,74 L102,32 L102,96" fill="none" stroke="#4DD0C8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="82" fill="#111110"/><path  fill="#ff6429" d="M0 0H90L180 102 270 0H360L180 205Z M0 26L80 117V276H0Z M360 26L280 117V276H360Z" transform="translate(58 104) scale(1.1)"/></svg>

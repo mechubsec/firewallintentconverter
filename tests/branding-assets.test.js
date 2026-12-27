@@ -11,17 +11,18 @@ describe('Mechub browser identity assets', () => {
   it('ships safe canonical mark variants and removes the generic raster', () => {
     for (const path of [
       'static/brand/mechub-mark.svg',
-      'static/brand/mechub-mark-light.svg',
       'static/brand/mechub-favicon.svg',
       'static/licenses/geist-OFL-1.1.txt',
       'static/licenses/geist-mono-OFL-1.1.txt',
     ]) expect(existsSync(join(root, path)), path).toBe(true);
 
     expect(existsSync(join(root, 'static/logo.png'))).toBe(false);
-    for (const path of ['static/brand/mechub-mark.svg', 'static/brand/mechub-mark-light.svg', 'static/brand/mechub-favicon.svg']) {
+    expect(existsSync(join(root, 'static/brand/mechub-mark-light.svg'))).toBe(false);
+    for (const [path, viewBox] of [['static/brand/mechub-mark.svg', '0 0 360 276'], ['static/brand/mechub-favicon.svg', '0 0 512 512']]) {
       const svg = read(path);
-      expect(svg).toContain('viewBox="0 0 120 120"');
-      expect(svg).toContain('M18,96 L18,32 L60,74 L102,32 L102,96');
+      expect(svg).toContain(`viewBox="${viewBox}"`);
+      expect(svg).toContain('M0 0H90L180 102 270 0H360L180 205Z M0 26L80 117V276H0Z M360 26L280 117V276H360Z');
+      expect(svg).toContain('fill="#ff6429"');
       expect(svg).not.toMatch(/<script|(?:xlink:)?href\s*=\s*["']https?:|src\s*=\s*["']https?:/i);
     }
     expect(read('static/brand/mechub-favicon.svg')).not.toContain('<circle');

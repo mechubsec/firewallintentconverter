@@ -1,17 +1,16 @@
 # firewallintentconverter · a mechub project — Design System
 
-This is the implementation reference for the firewallintentconverter interface, generated reports, and supporting documentation. The upstream identity authority is [Mechub branding](https://command.mechub.org/branding).
+This is the implementation reference for the firewallintentconverter interface, generated reports, and supporting documentation. The upstream identity authority is [mechub Signal Orange · 2027 brand standard](https://github.com/fastrevmd-lab/mechubsite/blob/79a480844ea6a6b02074f37fa5d4a5bf15aeb321/new/assets/brand.css).
 
 ## Identity
 
-- The product name is always lowercase: `firewallintentconverter`.
+- The product name is always lowercase: `firewallintentconverter`, in the primary text color. `intent` is not highlighted.
 - The endorsed accessible name is `firewallintentconverter · a mechub project`.
-- The Mechub topology M uses the path `M18,96 L18,32 L60,74 L102,32 L102,96`.
-- Use `mechub-mark.svg` on dark surfaces, `mechub-mark-light.svg` on light surfaces, and `mechub-favicon.svg` for browser metadata.
-- In the wordmark, only `intent` is plum. The surrounding product name uses the primary text color.
+- The mark is the flat orange (`#ff6429`) mechub M, `static/brand/mechub-mark.svg`, viewBox `0 0 360 276`, on both themes. Scale it proportionally; it is not square.
+- `mechub-favicon.svg` (square) is used for browser metadata.
 - The endorsement may hide where horizontal space is constrained, but the mark and product name remain visible.
 
-The canonical browser implementation is `public/components/BrandLockup.jsx`. Report lockups use the same geometry and accessible name through `public/utils/brand.js`.
+The canonical browser implementation is `public/components/brand/BrandLockup.jsx`. Report lockups use the same geometry and accessible name through `public/utils/brand.js`.
 
 ## Typography
 
@@ -24,43 +23,50 @@ Geist is the interface face and Geist Mono is used for controls, badges, status 
 
 ## Color system
 
+The mechub Signal Orange (2027) palette.
+
 ### Dark theme
 
 | Token | Value | Purpose |
 |---|---:|---|
-| `--ink-0` / `--bg-primary` | `#0B0D12` | Application canvas |
-| `--ink-1` / `--bg-secondary` | `#12151C` | Navigation and panels |
-| `--ink-2` / `--bg-tertiary` | `#171A22` | Elevated surfaces |
-| `--border-color` | `#262B38` | Dividers and outlines |
-| `--text-primary` | `#F8F9FA` | Primary content |
-| `--text-secondary` | `#C9CED5` | Supporting content |
-| `--text-muted` | `#9AA2AD` | Metadata and disabled content |
-| `--accent` | `#4DD0C8` | Primary actions, links, and focus |
-| `--model-plum` | `#7C3AED` | Model activity and `intent` only |
-| `--model-text` | `#C4B5FD` | Model text on dark surfaces |
+| `--ink-0` / `--bg-primary` | `#111110` | Application canvas; ink on orange fills |
+| `--ink-1` / `--bg-secondary` | `#1b1b19` | Navigation and panels |
+| `--ink-2` / `--bg-tertiary` | `#282724` | Elevated surfaces |
+| `--border-color` | `#393834` | Dividers and outlines |
+| `--text-primary` | `#f6f3eb` | Primary content |
+| `--text-secondary` | `#bcbab2` | Supporting content |
+| `--text-muted` | `#a3a199` | Metadata and disabled content |
+| `--orange` | `#ff6429` | Mark and primary button fill |
+| `--accent` | `#ff803f` | Accent text, links, and focus |
+| `--ai` / `--model-text` | `#79adff` | Model (AI) activity only |
+| `--model-surface` | `#1d2d47` | Model chip and button background |
 | `--juniper-green` | `#90C641` | Juniper target identity only |
 
 ### Light theme
 
 | Token | Value | Purpose |
 |---|---:|---|
-| `--bg-primary` | `#F5F6F8` | Application canvas |
-| `--bg-secondary` | `#FFFFFF` | Navigation and panels |
-| `--bg-tertiary` | `#EBEDF0` | Subtle surfaces |
-| `--bg-elevated` | `#E0E3E8` | Elevated surfaces |
-| `--border-color` | `#C9CDD4` | Dividers and outlines |
-| `--text-primary` | `#171A22` | Primary content |
-| `--text-secondary` | `#4B5563` | Supporting content |
-| `--text-muted` | `#6B7280` | Metadata and disabled content |
-| `--accent` | `#0D9488` | Primary actions, links, and focus |
-| `--model-plum` | `#7C3AED` | Model activity and `intent` only |
+| `--bg-primary` | `#f6f3eb` | Application canvas |
+| `--bg-secondary` | `#fffefa` | Navigation and panels |
+| `--bg-tertiary` | `#ebe7df` | Subtle surfaces |
+| `--bg-elevated` | `#ebe7df` | Elevated surfaces |
+| `--border-color` | `#d4d0c6` | Dividers and outlines |
+| `--text-primary` | `#111110` | Primary content |
+| `--text-secondary` | `#52514d` | Supporting content |
+| `--text-muted` | `#5f5e59` | Metadata and disabled content |
+| `--orange` | `#ff6429` | Mark and primary button fill |
+| `--accent` | `#ba3909` | Accent text, links, and focus |
+| `--ai` / `--model-text` | `#2355d9` | Model (AI) activity only |
+| `--model-surface` | `#e7eeff` | Model chip and button background |
 | `--juniper-green` | `#3F6212` | Juniper target identity only |
+
+Primary buttons are `--orange` with `--ink-0` (`#111110`) text in both themes.
 
 ### Semantic colors
 
-`--success`, `--warning`, `--error`, and `--info` communicate status. They must not substitute for vendor or model identity. Conversely, Juniper green must not communicate generic success, and plum must not decorate ordinary application features.
+`--success`, `--warning`, `--error`, and `--info` communicate status. Warning stays amber (`#FBBF24` dark, `#855c00` light), away from the orange accent; info is cyan (`#22d3ee` dark, `#0b6680` light), away from cobalt. They must not substitute for vendor or model identity. Conversely, Juniper green must not communicate generic success, and cobalt must not decorate ordinary application features.
 
-Both cloud and local model actions map to `--model-plum`. Provider choice is communicated with text and labels, not competing colors.
+Both cloud and local model actions map to `--ai`. Provider choice is communicated with text and labels, not competing colors.
 
 ## Controls and layout
 
@@ -81,7 +87,7 @@ Both cloud and local model actions map to `--model-plum`. Provider choice is com
 
 ## Reports and exports
 
-HTML and PDF reports use the topology M, the endorsed accessible name, Geist-compatible stacks, canonical teal/plum tokens, and the footer `Generated by firewallintentconverter · a mechub project`. Standalone guides, Terraform exports, Ansible exports, and device commit comments use the same exact product identity.
+HTML and PDF reports use the orange M, the endorsed accessible name, Geist-compatible stacks, the Signal Orange tokens, and the footer `Generated by firewallintentconverter · a mechub project`. Standalone guides, Terraform exports, Ansible exports, and device commit comments use the same exact product identity.
 
 ## Source of truth
 

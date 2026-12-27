@@ -253,7 +253,7 @@ export default function HAEditor({ haConfig, onHAUpdate, viewMode, targetModel }
           </div>
 
           {haType === 'mnha' && (
-            <div style={{ padding: '6px 12px', background: 'rgba(59, 130, 246, 0.1)', borderBottom: '1px solid rgba(59, 130, 246, 0.2)', fontSize: 11, color: '#60a5fa', lineHeight: 1.4 }}>
+            <div style={{ padding: '6px 12px', background: 'rgba(34, 211, 238, 0.1)', borderBottom: '1px solid rgba(34, 211, 238, 0.2)', fontSize: 11, color: 'var(--info)', lineHeight: 1.4 }}>
               {isSrx4700 && <>SRX4700 requires Multinode High Availability (MNHA) — chassis cluster is not supported. </>}
               Supports 2-, 3-, and 4-node MNHA topologies with full mesh ICL.
             </div>

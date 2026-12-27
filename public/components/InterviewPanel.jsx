@@ -207,7 +207,7 @@ export default function InterviewPanel({
               </span>
               <span style={{
                 marginLeft: 'auto', fontSize: 9, padding: '1px 6px', borderRadius: 8,
-                background: isLocal ? 'rgba(144,198,65,0.12)' : 'rgba(255,165,0,0.12)',
+                background: isLocal ? 'rgba(144,198,65,0.12)' : 'rgba(251,191,36,0.12)',
                 color: providerColor, flexShrink: 0,
               }}>
                 {isLocal ? 'Local' : 'Cloud'}

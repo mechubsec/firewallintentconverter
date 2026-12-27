@@ -256,11 +256,10 @@ export function generateReportHtml(data) {
   body { font-family: 'Geist Variable', 'Geist', 'Inter', system-ui, sans-serif; background: ${B.ink0}; color: ${B.text1}; padding: 24px; line-height: 1.5; }
   .report-header { text-align: center; padding: 24px 0 16px; border-bottom: 2px solid ${B.border}; margin-bottom: 20px; }
   .report-brand { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 8px; font-family: 'Geist Variable', 'Inter', system-ui, sans-serif; }
-  .mechub-report-mark { width: 34px; height: 34px; }
+  .mechub-report-mark { width: 34px; height: 26px; }
   .report-brand-name { font-weight: 700; letter-spacing: -.045em; }
-  .brand-intent { color: ${B.plum}; }
-  .report-endorsement { color: #6B7280; font: 500 10px 'Geist Mono Variable', monospace; }
-  .report-header h1 { font-size: 22px; color: ${B.teal}; margin-bottom: 4px; }
+  .report-endorsement { color: ${B.text3}; font: 500 10px 'Geist Mono Variable', monospace; }
+  .report-header h1 { font-size: 22px; color: ${B.signal}; margin-bottom: 4px; }
   .report-header .subtitle { font-size: 13px; color: ${B.text3}; }
   .target-platform { color: ${B.juniper}; font-weight: 600; }
   .section { border: 1px solid ${B.border}; border-radius: 6px; margin-bottom: 12px; overflow: hidden; background: ${B.ink1}; }
@@ -271,29 +270,30 @@ export function generateReportHtml(data) {
   .collapsed .arrow { transform: rotate(-90deg); }
   .collapsed .section-body { display: none; }
   .section-body { padding: 12px 14px; }
-  .badge { background: ${B.teal}; color: ${B.ink0}; font: 600 11px 'Geist Mono Variable', monospace; padding: 1px 7px; border-radius: 999px; }
+  .badge { background: ${B.signal}; color: ${B.ink0}; font: 600 11px 'Geist Mono Variable', monospace; padding: 1px 7px; border-radius: 999px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
   th { background: ${B.ink2}; padding: 6px 8px; text-align: left; font-weight: 600; border-bottom: 2px solid ${B.border}; white-space: nowrap; }
   td { padding: 5px 8px; border-bottom: 1px solid ${B.border}; word-break: break-word; max-width: 300px; }
-  tr:hover td { background: rgba(77,208,200,0.05); }
+  tr:hover td { background: rgba(255,128,63,0.05); }
   .summary-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
   .summary-item { background: ${B.ink2}; padding: 10px 12px; border-radius: 6px; }
   .summary-item .label { display: block; font-size: 11px; color: ${B.text3}; text-transform: uppercase; letter-spacing: 0.5px; }
   .summary-item .value { display: block; font-size: 16px; font-weight: 600; margin-top: 2px; }
   .empty { color: ${B.text3}; font-style: italic; font-size: 13px; }
-  .group-heading { font-size: 13px; color: ${B.teal}; margin: 12px 0 4px; padding-bottom: 4px; border-bottom: 1px solid ${B.border}; }
+  .group-heading { font-size: 13px; color: ${B.signal}; margin: 12px 0 4px; padding-bottom: 4px; border-bottom: 1px solid ${B.border}; }
   .group-heading:first-child { margin-top: 0; }
   .group-desc { font-size: 12px; color: ${B.text3}; margin-bottom: 6px; }
   .warnings-list { list-style: none; padding: 0; }
   .warnings-list li { padding: 6px 10px; border-radius: 4px; margin-bottom: 4px; font-size: 12px; }
   .warn-error, .warn-critical { background: rgba(248,113,113,0.15); color: ${B.error}; }
   .warn-warning { background: rgba(251,191,36,0.15); color: ${B.warning}; }
-  .warn-info { background: rgba(96,165,250,0.1); color: ${B.info}; }
+  .warn-info { background: rgba(34,211,238,0.1); color: ${B.info}; }
   .report-footer { text-align: center; padding: 16px 0; margin-top: 20px; border-top: 1px solid ${B.border}; font-size: 11px; color: ${B.text3}; }
 
   @media print {
     body { background: #fff; color: #111; padding: 12px; }
-    .report-header h1 { color: #1a5276; }
+    .report-header h1 { color: ${B.signalDeep}; }
+    .report-endorsement, .report-header .subtitle { color: #52514d; }
     .section { border-color: #ccc; }
     .section-header { background: #f4f4f4; color: #111; }
     .section-body { display: block !important; }
@@ -304,7 +304,7 @@ export function generateReportHtml(data) {
     .summary-item { background: #f4f4f4; }
     .summary-item .label { color: #555; }
     .summary-item .value { color: #111; }
-    .badge { background: #1a5276; color: #fff; }
+    .badge { background: ${B.signalDeep}; color: #fff; }
     tr:hover td { background: transparent; }
     .warn-error, .warn-critical { background: #fde8e8; color: #c0392b; }
     .warn-warning { background: #fef9e7; color: #7d6608; }

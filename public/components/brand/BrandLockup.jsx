@@ -6,7 +6,7 @@ export default function BrandLockup({ theme = 'dark' }) {
     <div className="brand-lockup" aria-label={BRAND.accessibleName}>
       <img className="brand-mark" src={brandAssetUrl(brandMarkFilename(theme))} alt="" aria-hidden="true" />
       <span className="brand-copy">
-        <span className="brand-product">firewall<span className="brand-intent">intent</span>converter</span>
+        <span className="brand-product">{BRAND.product}</span>
         <span className="brand-endorsement"> · {BRAND.endorsement}</span>
       </span>
     </div>

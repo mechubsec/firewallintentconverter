@@ -10,8 +10,8 @@
  *   6. Final SRX Output
  *   7. Unconverted / Unsupported Commands
  *
- * Color coding follows the Mechub brand system: provider-neutral plum for
- * model activity, caution for analysis, teal for actions, and Juniper green
+ * Color coding follows the Mechub brand system: provider-neutral cobalt for
+ * model activity, caution for analysis, signal orange for actions, and Juniper green
  * only for the target platform.
  */
 import { getConversionOutputText } from '../../src/conversion/conversion-output.js';
@@ -92,19 +92,19 @@ function fmtList(items) {
 // Print-safe Mechub color roles
 // ---------------------------------------------------------------------------
 const C = {
-  llmCloud: B.plum,
-  llmCloudBg: 'rgba(124,58,237,.10)',
-  llmLocal: B.plum,
-  llmLocalBg: 'rgba(124,58,237,.10)',
-  caution: '#B45309',
-  cautionBg: 'rgba(180,83,9,.10)',
+  llmCloud: B.cobalt,
+  llmCloudBg: 'rgba(35,85,217,.10)',
+  llmLocal: B.cobalt,
+  llmLocalBg: 'rgba(35,85,217,.10)',
+  caution: '#855c00',
+  cautionBg: 'rgba(133,92,0,.10)',
   juniper: B.juniper,
   juniperBg: 'rgba(144,198,65,.10)',
-  accent: B.tealDeep,
+  accent: B.signalDeep,
   success: '#047857',
   error: '#B91C1C',
   muted: '#6B7280',
-  info: '#1D4ED8',
+  info: '#0b6680',
 };
 
 // ---------------------------------------------------------------------------
@@ -182,8 +182,8 @@ function buildOverview(data) {
       const isLag = lagMemberSet.has(src);
       const lagParent = lagIfaces.find(l => l.source_name === src);
       let typeTag = '';
-      if (lagParent) typeTag = pill('LAG Parent', 'rgba(29,78,216,.10)', C.info);
-      else if (isLag) typeTag = pill('LAG Member', 'rgba(29,78,216,.10)', C.info);
+      if (lagParent) typeTag = pill('LAG Parent', 'rgba(11,102,128,.10)', C.info);
+      else if (isLag) typeTag = pill('LAG Member', 'rgba(11,102,128,.10)', C.info);
       else if (/^tunnel/i.test(src)) typeTag = pill('Tunnel', '#1e40af', '#93c5fd');
       else if (/^loopback/i.test(src)) typeTag = pill('Loopback', '#065f46', '#6ee7b7');
 
@@ -732,10 +732,9 @@ export function generateFullPdfHtml(data) {
     margin-bottom: 20px;
   }
   .report-brand { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 8px; font-family: 'Geist Variable', 'Inter', system-ui, sans-serif; }
-  .mechub-report-mark { width: 34px; height: 34px; }
+  .mechub-report-mark { width: 34px; height: 26px; }
   .report-brand-name { font-weight: 700; letter-spacing: -.045em; }
-  .brand-intent { color: ${B.plum}; }
-  .report-endorsement { color: #6B7280; font: 500 10px 'Geist Mono Variable', monospace; }
+  .report-endorsement { color: #52514d; font: 500 10px 'Geist Mono Variable', monospace; }
   .report-header h1 { font-size: 22px; color: ${C.accent}; margin-bottom: 4px; }
   .report-header .subtitle { font-size: 12px; color: #666; }
   .target-platform { color: ${C.juniper}; font-weight: 600; }
@@ -886,7 +885,7 @@ export function generateFullPdfHtml(data) {
   }
   .meta { font-size: 11px; color: #666; margin-bottom: 6px; }
   .empty { color: #999; font-style: italic; font-size: 11px; }
-  .truncated { color: #b45309; font-style: italic; font-weight: 600; }
+  .truncated { color: ${C.caution}; font-style: italic; font-weight: 600; }
   .report-footer {
     text-align: center;
     padding: 12px 0;
