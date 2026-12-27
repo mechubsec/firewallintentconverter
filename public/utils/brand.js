@@ -4,8 +4,9 @@ export const BRAND = Object.freeze({
   accessibleName: 'firewallintentconverter · a mechub project',
 });
 
-export function brandMarkFilename(theme) {
-  return theme === 'light' ? 'mechub-mark-light.svg' : 'mechub-mark.svg';
+/** The flat orange mark serves both themes. */
+export function brandMarkFilename() {
+  return 'mechub-mark.svg';
 }
 
 export function brandAssetUrl(filename, baseUrl = import.meta.env.BASE_URL) {
@@ -13,30 +14,30 @@ export function brandAssetUrl(filename, baseUrl = import.meta.env.BASE_URL) {
 }
 
 export const BRAND_COLORS = Object.freeze({
-  ink0: '#0B0D12',
-  ink1: '#12151C',
-  ink2: '#171A22',
-  border: '#262B38',
-  text1: '#F8F9FA',
-  text2: '#C9CED5',
-  text3: '#9AA2AD',
-  teal: '#4DD0C8',
-  tealDeep: '#0D9488',
-  plum: '#7C3AED',
-  plumLight: '#C4B5FD',
+  ink0: '#111110',
+  ink1: '#1b1b19',
+  ink2: '#282724',
+  border: '#393834',
+  text1: '#f6f3eb',
+  text2: '#bcbab2',
+  text3: '#a3a199',
+  orange: '#ff6429',
+  signal: '#ff803f',
+  signalDeep: '#ba3909',
+  cobalt: '#2355d9',
+  cobaltLight: '#79adff',
   juniper: '#90C641',
   success: '#34D399',
   warning: '#FBBF24',
   error: '#F87171',
-  info: '#60A5FA',
+  info: '#22d3ee',
 });
 
 export function reportBrandLockup() {
   return `<div class="report-brand" aria-label="${BRAND.accessibleName}">
-    <svg class="mechub-report-mark" viewBox="0 0 120 120" aria-hidden="true">
-      <path d="M18,96 L18,32 L60,74 L102,32 L102,96" fill="none" stroke="#0D9488" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="18" cy="96" r="7" fill="#0D9488"/><circle cx="18" cy="32" r="7" fill="#0D9488"/><circle cx="102" cy="32" r="7" fill="#0D9488"/><circle cx="102" cy="96" r="7" fill="#0D9488"/><circle cx="60" cy="74" r="11" fill="#0D9488"/><circle cx="60" cy="74" r="5.5" fill="#B7F5F0"/>
+    <svg class="mechub-report-mark" viewBox="0 0 360 276" aria-hidden="true">
+      <path fill="${BRAND_COLORS.orange}" d="M0 0H90L180 102 270 0H360L180 205Z M0 26L80 117V276H0Z M360 26L280 117V276H360Z"/>
     </svg>
-    <span class="report-brand-name">firewall<span class="brand-intent">intent</span>converter</span><span class="report-endorsement"> · ${BRAND.endorsement}</span>
+    <span class="report-brand-name">${BRAND.product}</span><span class="report-endorsement"> · ${BRAND.endorsement}</span>
   </div>`;
 }

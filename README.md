@@ -1,14 +1,15 @@
+<p align="center"><img src="docs/assets/mechub-mark.svg" width="64" alt="mechub mark"></p>
+
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mechub-mark.svg">
-    <img src="docs/assets/mechub-mark-light.svg" width="72" alt="mechub mark">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/core-axiom.svg">
+    <img src="docs/assets/core-axiom-light.svg" width="604" alt="Core axiom: Deterministic decides. The model explains. A human approves.">
   </picture>
 </p>
 
 <h1 align="center">firewallintentconverter</h1>
 
-<p align="center"><strong>Browser-based firewall config to Juniper SRX conversion</strong><br>
-<em>a mechub project — sovereign network-security automation</em></p>
+<p align="center">a mechub project — browser-based firewall config to Juniper SRX conversion</p>
 
 > **Unofficial / community project.** Not affiliated with, endorsed by, or supported by Cisco, Fortinet, Palo Alto Networks, Juniper Networks, or HPE. See [License and Provenance](#license) for the full notice and the trademark disclaimer.
 
@@ -575,10 +576,7 @@ Unless explicitly stated otherwise, contributions submitted for inclusion in thi
 ---
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/mechub-mark.svg">
-    <img src="docs/assets/mechub-mark-light.svg" width="28" alt="">
-  </picture><br>
-  <sub><code>a mechub project</code> · deterministic decides · the model explains · a human approves<br>
+  <img src="docs/assets/mechub-mark.svg" width="28" alt=""><br>
+  <sub><code>a mechub project</code><br>
   <a href="https://github.com/mechubsec">github.com/mechubsec</a></sub>
 </p>

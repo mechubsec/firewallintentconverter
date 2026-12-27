@@ -233,7 +233,7 @@ function AddressObjectTable({ items, onUpdate }) {
                     </select>
                   )}
                   {(item.type === 'geography' || item.type === 'dynamic' || item.type === 'wildcard') && (
-                    <span className="cell-chip" style={{ fontSize: 9, background: 'rgba(255,165,0,0.12)', color: '#FFA500', whiteSpace: 'nowrap' }}>
+                    <span className="cell-chip" style={{ fontSize: 9, background: 'rgba(251,191,36,0.12)', color: 'var(--warning)', whiteSpace: 'nowrap' }}>
                       Unsupported
                     </span>
                   )}
@@ -699,7 +699,7 @@ function ApplicationTable({ policies, customApps, appGroups = [], onUpdate, onGr
   const typeBadge = (type) => {
     const styles = {
       group: { bg: 'rgba(100,149,237,0.15)', color: '#6495ED' },
-      custom: { bg: 'rgba(74,208,200,0.15)', color: 'var(--accent)' },
+      custom: { bg: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)' },
       referenced: { bg: 'rgba(255,255,255,0.06)', color: 'var(--text-muted)' },
     };
     const labels = { group: 'App Group', custom: 'Custom', referenced: 'Referenced' };
@@ -767,8 +767,8 @@ function ApplicationTable({ policies, customApps, appGroups = [], onUpdate, onGr
                           className="cell-chip"
                           style={{
                             fontSize: 10,
-                            background: mapping.mapped ? 'rgba(74,208,200,0.12)' : 'rgba(255,165,0,0.12)',
-                            color: mapping.mapped ? 'var(--accent)' : '#FFA500',
+                            background: mapping.mapped ? 'rgba(52,211,153,0.12)' : 'rgba(251,191,36,0.12)',
+                            color: mapping.mapped ? 'var(--success)' : 'var(--warning)',
                             maxWidth: 170,
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -859,8 +859,8 @@ function ApplicationTable({ policies, customApps, appGroups = [], onUpdate, onGr
                           className="cell-chip"
                           style={{
                             fontSize: 10,
-                            background: mapping.mapped ? 'rgba(74,208,200,0.12)' : 'rgba(255,165,0,0.12)',
-                            color: mapping.mapped ? 'var(--accent)' : '#FFA500',
+                            background: mapping.mapped ? 'rgba(52,211,153,0.12)' : 'rgba(251,191,36,0.12)',
+                            color: mapping.mapped ? 'var(--success)' : 'var(--warning)',
                             maxWidth: 170,
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',

@@ -30,28 +30,28 @@ button,
 }
 
 .btn-primary {
-  background: var(--accent);
+  background: var(--orange);
   color: var(--ink-0);
 }
 
 .btn-primary:hover {
-  background: color-mix(in srgb, var(--accent) 82%, white);
+  background: color-mix(in srgb, var(--orange) 85%, white);
 }
 
 .btn-translate,
 .risk-btn-accept,
 .risk-btn-local {
   background: var(--model-surface) !important;
-  border: 1px solid var(--model-plum) !important;
+  border: 1px solid var(--ai) !important;
   color: var(--model-text) !important;
 }
 
 .btn-translate:hover:not(:disabled),
 .risk-btn-accept:hover,
 .risk-btn-local:hover {
-  background: color-mix(in srgb, var(--model-plum) 22%, transparent) !important;
+  background: color-mix(in srgb, var(--ai) 22%, transparent) !important;
 }
 
 .llm-local {
-  --llm-local: var(--model-plum);
+  --llm-local: var(--ai);
 }

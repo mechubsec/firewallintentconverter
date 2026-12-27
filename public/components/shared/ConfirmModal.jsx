@@ -39,8 +39,8 @@ export default function ConfirmModal({
   // Severity-based confirm button styles
   const SEVERITY_COLORS = {
     danger:  { background: 'var(--error)',   color: '#fff' },
-    warning: { background: 'var(--warning)', color: '#000' },
-    info:    { background: 'var(--accent)',   color: '#000' },
+    warning: { background: 'var(--warning)', color: 'var(--bg-primary)' },
+    info:    { background: 'var(--orange)',   color: 'var(--ink-0)' },
   };
   const btnStyle = SEVERITY_COLORS[severity] || SEVERITY_COLORS.info;
 

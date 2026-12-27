@@ -135,7 +135,7 @@ export default function WarningsPanel({ warnings, warningStatuses = {}, onWarnin
             label={`Optimization (${counts.info})`}
             active={severityFilter === 'info'}
             onClick={() => setSeverityFilter(severityFilter === 'info' ? 'all' : 'info')}
-            color="#38bdf8"
+            color="var(--info)"
           />
         )}
         {counts.validation > 0 && (
@@ -208,7 +208,7 @@ function FilterButton({ label, active, onClick, color }) {
     <button
       className={`btn btn-sm ${active ? 'btn-primary' : 'btn-secondary'}`}
       onClick={onClick}
-      style={active && color ? { background: color } : undefined}
+      style={active && color ? { background: color, color: 'var(--bg-primary)' } : undefined}
     >
       {label}
     </button>

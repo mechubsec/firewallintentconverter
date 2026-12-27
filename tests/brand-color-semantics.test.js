@@ -21,16 +21,16 @@ describe('Mechub color semantics', () => {
     expect(componentAndStyleSource.toLowerCase()).not.toContain(color);
   });
 
-  it.each(['#84b135', '#a78bfa', '#db2777', '#be185d', '#c084fc', '#d8b4fe', '#a5b4fc', '#4c1d95', '#3b0764', '#312e81', '#4a1d6a', '#a855f7', '#6366f1', '#ec4899', '#f472b6'])('removes noncanonical decorative/model color %s', color => {
+  it.each(['#84b135', '#a78bfa', '#db2777', '#be185d', '#c084fc', '#d8b4fe', '#a5b4fc', '#4c1d95', '#3b0764', '#312e81', '#4a1d6a', '#a855f7', '#6366f1', '#ec4899', '#f472b6', '#4dd0c8', '#0d9488', '#7c3aed', '#c4b5fd'])('removes noncanonical decorative/model color %s', color => {
     expect(componentAndStyleSource.toLowerCase()).not.toContain(color);
   });
 
   it('keeps model identity tokenized and provider-neutral', () => {
     const css = readFileSync(join(root, 'public/styles/main.css'), 'utf8');
-    expect(css).toContain('--model-plum: #7C3AED');
-    expect(css).toContain('--model-text: #C4B5FD');
-    expect(css).toContain('--llm-cloud: var(--model-plum)');
-    expect(css).toContain('--llm-local: var(--model-plum)');
+    expect(css).toContain('--ai: #79adff');
+    expect(css).toContain('--model-text: #79adff');
+    expect(css).toContain('--llm-cloud: var(--ai)');
+    expect(css).toContain('--llm-local: var(--ai)');
   });
 
   it('uses semantic tokens for target identity and current-model status', () => {

@@ -16,14 +16,14 @@ describe('Mechub product lockup', () => {
 
   it.each([
     ['dark', 'mechub-mark.svg'],
-    ['light', 'mechub-mark-light.svg'],
+    ['light', 'mechub-mark.svg'],
   ])('renders the %s-theme asset and semantic wordmark', (theme, filename) => {
     const html = renderToStaticMarkup(<BrandLockup theme={theme} />);
     expect(brandMarkFilename(theme)).toBe(filename);
     expect(brandAssetUrl(filename, './')).toBe(`./brand/${filename}`);
     expect(html).toContain(`brand/${filename}`);
     expect(html).toContain('aria-label="firewallintentconverter · a mechub project"');
-    expect(html).toContain('class="brand-intent"');
+    expect(html).toContain('<span class="brand-product">firewallintentconverter</span>');
     expect(html).toContain('class="brand-endorsement"');
     expect(html).not.toContain('Intent Converter');
   });

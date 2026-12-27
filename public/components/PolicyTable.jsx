@@ -25,7 +25,7 @@ const SUBSCRIPTION_DEFS = [
   { key: 'am',      abbr: 'AM', label: 'Anti-malware',     color: '#fb923c' },
   { key: 'si',      abbr: 'SI', label: 'SecIntel',         color: '#fbbf24' },
   { key: 'swp',     abbr: 'SW', label: 'Secure Web Proxy', color: '#2dd4bf' },
-  { key: 'icap',    abbr: 'IC', label: 'ICAP Redirect',    color: '#4DD0C8' },
+  { key: 'icap',    abbr: 'IC', label: 'ICAP Redirect',    color: '#22d3ee' },
 ];
 
 /** Get active subscription keys for a policy */
