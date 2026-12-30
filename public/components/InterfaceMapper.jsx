@@ -531,7 +531,7 @@ export default function InterfaceMapper({
                             </span>
                           )}
                           {isL2 && (
-                            <span className="port-badge" style={{ background: '#1e40af', color: '#93c5fd', fontSize: 10, padding: '1px 5px' }}>
+                            <span className="port-badge" style={{ background: 'color-mix(in srgb, var(--info) 15%, transparent)', color: 'var(--info)', fontSize: 10, padding: '1px 5px' }}>
                               L2
                             </span>
                           )}
@@ -700,7 +700,7 @@ export default function InterfaceMapper({
                           <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>Virtual</span>
                         )}
                         {isL2 && !isTunnel && !isLoopback && (
-                          <span style={{ color: '#93c5fd', fontSize: 11, display: 'block' }}>family bridge</span>
+                          <span style={{ color: 'var(--info)', fontSize: 11, display: 'block' }}>family bridge</span>
                         )}
                       </td>
                     </tr>

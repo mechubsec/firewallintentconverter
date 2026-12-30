@@ -2,19 +2,19 @@ firewallintentconverter · a mechub project — Standalone Edition
 ===============================================================
 
 A self-contained, offline web application that converts multi-vendor
-firewall configurations to Juniper SRX format. No server, no install,
-no internet connection required.
+firewall configurations to Juniper SRX format. It runs entirely in your
+browser, with nothing to install and no internet connection required.
 
 QUICK START
 -----------
 1. Unzip this archive
-2. Open index.html in your browser
+2. Serve the folder on your own machine:
+     python3 -m http.server 8000 --bind 127.0.0.1
+3. Open http://localhost:8000
 
-  Firefox:  Works directly from file://
-  Chrome:   Launch with --allow-file-access-from-files flag, or serve
-            the folder locally:
-              python3 -m http.server 8000
-            then open http://localhost:8000
+  Opening index.html as a file shows a blank page, because browsers
+  block the app's script on file://. Chrome can open it directly when
+  launched with the --allow-file-access-from-files flag.
 
 SUPPORTED VENDORS
 -----------------

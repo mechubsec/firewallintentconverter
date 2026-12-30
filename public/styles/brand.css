@@ -6,6 +6,24 @@ button,
   font-family: var(--font-mono);
 }
 
+:where(input, select, textarea) {
+  font-family: var(--font-sans);
+}
+
+input,
+progress {
+  accent-color: var(--accent);
+}
+
+:where(.input-field) {
+  padding: 8px 10px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font: inherit;
+}
+
 :where(button, [role="button"], a, input, select, textarea):focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 2px;
@@ -27,6 +45,12 @@ button,
 :where(.stat-badge, .tab-badge, .nav-badge, .status-label, .profile-chip, .project-security-badge) {
   border-radius: var(--control-radius);
   font-family: var(--font-mono);
+}
+
+/* Zero specificity: every button variant still sets its own colours. */
+:where(.btn) {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
 }
 
 .btn-primary {
@@ -54,4 +78,8 @@ button,
 
 .llm-local {
   --llm-local: var(--ai);
+}
+
+::highlight(ai-term) {
+  color: var(--ai);
 }

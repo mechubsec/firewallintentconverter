@@ -110,7 +110,7 @@ export default function LLMRiskDisclaimer({ onAcceptAll, onAcceptLocalOnly, onDe
             Accept only for Local LLM
           </button>
           <button className="btn risk-btn-deterministic" onClick={onDeterministicMode} style={{
-            background: 'var(--success)', color: '#fff', border: 'none',
+            background: 'var(--success)', color: 'var(--bg-primary)', border: 'none',
           }}>
             No AI Mode (Deterministic Only)
           </button>
@@ -126,7 +126,7 @@ export default function LLMRiskDisclaimer({ onAcceptAll, onAcceptLocalOnly, onDe
 export function RejectedScreen({ onReconsider }) {
   return (
     <div className="rejected-screen">
-      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" strokeWidth="1.5" opacity="0.6">
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--error)" strokeWidth="1.5" opacity="0.6">
         <circle cx="12" cy="12" r="10" />
         <line x1="15" y1="9" x2="9" y2="15" />
         <line x1="9" y1="9" x2="15" y2="15" />

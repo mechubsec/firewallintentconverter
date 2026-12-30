@@ -45,7 +45,7 @@ export default function ReportModal({ data, onClose }) {
             <Stat label="Services" value={serviceObjects.length} />
           </div>
           {totalWarnings > 0 && (
-            <div style={{ marginTop: 10, fontSize: 12, color: 'var(--warning-color, #f1c40f)' }}>
+            <div style={{ marginTop: 10, fontSize: 12, color: 'var(--warning)' }}>
               {totalWarnings} warning{totalWarnings !== 1 ? 's' : ''} will be included
             </div>
           )}

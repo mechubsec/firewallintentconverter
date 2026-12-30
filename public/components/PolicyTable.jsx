@@ -1350,7 +1350,7 @@ export default function PolicyTable({
         <td>
           {policy._implicit && <span className="cell-chip implicit-chip">Implicit</span>}
           {renderEditableCell(policy, 'name', policy.name)}
-          {cp.section && <span className="cell-chip" style={{ background: 'var(--bg-alt)', fontSize: '9px' }}>{cp.section}</span>}
+          {cp.section && <span className="cell-chip" style={{ background: 'var(--bg-tertiary)', fontSize: '9px' }}>{cp.section}</span>}
         </td>
         <td>{renderEditableCell(policy, 'src_addresses', <>{policy.negate_source && <span className="cell-chip negate-chip">NOT</span>}{renderCellValues(policy.src_addresses)}</>)}</td>
         <td>{renderEditableCell(policy, 'dst_addresses', <>{policy.negate_destination && <span className="cell-chip negate-chip">NOT</span>}{renderCellValues(policy.dst_addresses)}</>)}</td>

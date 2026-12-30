@@ -68,6 +68,8 @@ Primary buttons are `--orange` with `--ink-0` (`#111110`) text in both themes.
 
 Both cloud and local model actions map to `--ai`. Provider choice is communicated with text and labels, not competing colors.
 
+The words AI, LLM and LLMs in visible UI text are painted `--ai` by the CSS Custom Highlight API (`public/utils/ai-terms.js`, styled in `brand.css`). Config data (`td`, `pre`, `code`) is skipped, and so are buttons, which set their own readable text color.
+
 ## Controls and layout
 
 - Standard controls are `34px` high; compact icon controls are at least `28px`.

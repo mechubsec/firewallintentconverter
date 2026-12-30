@@ -10,6 +10,7 @@
 }
 
 :root {
+  color-scheme: dark;
   --ink-0: #111110;
   --ink-1: #1b1b19;
   --ink-2: #282724;
@@ -54,6 +55,7 @@
 
 /* --- Light Theme --- */
 :root[data-theme="light"] {
+  color-scheme: light;
   --bg-primary: #f6f3eb;
   --bg-secondary: #fffefa;
   --bg-tertiary: #ebe7df;
@@ -87,6 +89,7 @@
 /* OS-level preference (auto mode — no explicit data-theme set) */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
     --bg-primary: #f6f3eb;
     --bg-secondary: #fffefa;
     --bg-tertiary: #ebe7df;
@@ -1008,15 +1011,15 @@ html, body, #root {
 .btn-xs { padding: 2px 8px; font-size: 0.7rem; border-radius: 4px; border: none; cursor: pointer; white-space: nowrap; }
 .btn-ack { background: var(--orange); color: var(--ink-0); }
 .btn-ack:hover { filter: brightness(1.15); }
-.btn-fixed { background: var(--success); color: white; }
+.btn-fixed { background: var(--success); color: var(--bg-primary); }
 .btn-fixed:hover { filter: brightness(1.15); }
-.btn-ignore { background: var(--surface-2); color: var(--text-secondary); }
+.btn-ignore { background: var(--bg-tertiary); color: var(--text-secondary); }
 .btn-ignore:hover { filter: brightness(1.15); }
 
 .warning-status-badge { font-size: 0.7rem; padding: 2px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
 .warning-status-badge.acknowledged { background: var(--orange); color: var(--ink-0); }
-.warning-status-badge.fixed { background: var(--success); color: white; }
-.warning-status-badge.ignored { background: var(--surface-2); color: var(--text-secondary); }
+.warning-status-badge.fixed { background: var(--success); color: var(--bg-primary); }
+.warning-status-badge.ignored { background: var(--bg-tertiary); color: var(--text-secondary); }
 .warning-status-badge:hover { filter: brightness(1.15); }
 
 /* --- Section Accept Bar --- */
@@ -1032,7 +1035,7 @@ html, body, #root {
 
 .btn-accept {
   background: var(--juniper-green);
-  color: white;
+  color: var(--bg-primary);
   border: none;
   cursor: pointer;
   font-weight: 600;
@@ -1601,7 +1604,7 @@ html, body, #root {
 }
 .risk-btn-accept {
   background: var(--llm-cloud) !important;
-  color: #1a1a2e !important;
+  color: var(--ink-0) !important;
   font-weight: 600;
   padding: 10px 20px !important;
   border-radius: var(--radius) !important;
@@ -1611,7 +1614,7 @@ html, body, #root {
 }
 .risk-btn-local {
   background: var(--llm-local) !important;
-  color: #1a1a2e !important;
+  color: var(--ink-0) !important;
   font-weight: 600;
   padding: 10px 20px !important;
   border-radius: var(--radius) !important;
@@ -1620,8 +1623,8 @@ html, body, #root {
   filter: brightness(1.1);
 }
 .risk-btn-reject {
-  background: var(--danger) !important;
-  color: #fff !important;
+  background: var(--error) !important;
+  color: var(--bg-primary) !important;
   font-weight: 600;
   padding: 10px 20px !important;
   border-radius: var(--radius) !important;
@@ -2604,7 +2607,7 @@ html, body, #root {
 .sanitize-type-badge.device_hostname { background: rgba(14, 165, 233, 0.15); color: #0ea5e9; }
 .sanitize-type-badge.domain { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent-text); }
 .sanitize-type-badge.zone { background: rgba(34, 197, 94, 0.15); color: #22c55e; }
-.sanitize-type-badge.object { background: rgba(59, 130, 246, 0.15); color: #3b82f6; }
+.sanitize-type-badge.object { background: color-mix(in srgb, var(--info) 15%, transparent); color: var(--info); }
 .sanitize-type-badge.private_ip { background: rgba(52, 211, 153, 0.15); color: #10b981; }
 .sanitize-type-badge.ipv6 { background: rgba(20, 184, 166, 0.15); color: #14b8a6; }
 .sanitize-type-badge.email { background: color-mix(in srgb, var(--info) 15%, transparent); color: var(--info); }
@@ -3029,7 +3032,7 @@ html, body, #root {
   align-items: center;
   gap: 9px;
   padding: 9px 12px 9px 24px;
-  background: var(--bg-tertiary, #1a222b);
+  background: var(--bg-tertiary);
   border: none;
   color: var(--text-secondary);
   cursor: pointer;
@@ -3057,7 +3060,7 @@ html, body, #root {
 }
 
 .wf-seg.wf-done { background: color-mix(in srgb, var(--juniper-green) 12%, transparent); }
-.wf-seg.wf-done .wf-num { background: var(--juniper-green); color: #0f1419; }
+.wf-seg.wf-done .wf-num { background: var(--juniper-green); color: var(--ink-0); }
 
 .wf-seg.wf-cur { box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .wf-seg.wf-cur .wf-num { background: var(--orange); color: var(--ink-0); }

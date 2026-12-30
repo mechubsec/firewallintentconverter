@@ -244,7 +244,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
             borderRadius: 2, margin: '0 auto', overflow: 'hidden',
           }}>
             <div style={{
-              width: '60%', height: '100%', background: 'var(--accent-color)',
+              width: '60%', height: '100%', background: 'var(--accent)',
               borderRadius: 2, animation: 'pulse 1.5s ease-in-out infinite',
             }} />
           </div>
@@ -264,7 +264,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
                   display: 'inline-flex', alignItems: 'center', gap: 6,
                   padding: '4px 10px', borderRadius: 6, fontSize: 12, fontWeight: 600,
                   cursor: 'pointer',
-                  background: sev === 'warning' ? 'rgba(245,158,11,0.12)' : 'var(--surface-2, rgba(128,128,128,0.1))',
+                  background: sev === 'warning' ? 'rgba(245,158,11,0.12)' : 'var(--bg-tertiary)',
                   color: sev === 'warning' ? 'var(--caution)' : 'var(--text-secondary)',
                   border: `1px solid ${sev === 'warning' ? 'rgba(245,158,11,0.3)' : 'var(--border-color)'}`,
                 }}
@@ -273,7 +273,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
                 <span style={{
                   display: 'inline-block', minWidth: 18, padding: '0 5px',
                   borderRadius: 8, fontSize: 11, textAlign: 'center',
-                  background: sev === 'warning' ? 'var(--caution)' : '#6b7280', color: '#fff',
+                  background: sev === 'warning' ? 'var(--caution)' : 'var(--text-muted)', color: 'var(--bg-primary)',
                 }}>
                   {f.count}
                 </span>
@@ -288,7 +288,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
         const isExpanded = expanded.has(finding.id);
         const severity = FINDING_SEVERITY[finding.id] || 'info';
         const actions = FINDING_ACTIONS[finding.id] || [];
-        const badgeColor = severity === 'warning' ? 'var(--caution)' : '#6b7280';
+        const badgeColor = severity === 'warning' ? 'var(--caution)' : 'var(--text-muted)';
 
         const ignored = isIgnored(finding);
         return (
@@ -317,7 +317,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
                 <span style={{
                   display: 'inline-block', minWidth: 22, padding: '2px 8px',
                   borderRadius: 10, fontSize: 12, fontWeight: 600,
-                  background: badgeColor, color: '#fff', textAlign: 'center',
+                  background: badgeColor, color: 'var(--bg-primary)', textAlign: 'center',
                 }}>
                   {finding.count}
                 </span>
@@ -346,7 +346,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
               <div style={{
                 margin: '0 16px 8px 42px', padding: '6px 10px',
                 fontSize: 12, lineHeight: 1.45, color: 'var(--text-secondary)',
-                background: 'var(--surface-2, rgba(128,128,128,0.06))',
+                background: 'var(--bg-tertiary)',
                 borderLeft: '3px solid var(--border-color)', borderRadius: 4,
               }}>
                 {FINDING_HINTS[finding.id]}
@@ -400,7 +400,7 @@ export default function AnalysisPanel({ findings, onApply, onRunAnalysis, isLoad
       {hasFindings && !isLoading && (
         <div style={{
           marginTop: 20, padding: '16px 20px', borderRadius: 8,
-          background: 'var(--surface-2, rgba(128,128,128,0.06))',
+          background: 'var(--bg-tertiary)',
           border: '1px solid var(--border-color)',
         }}>
           <h4 style={{ margin: '0 0 10px', fontSize: 14 }}>Next Steps</h4>

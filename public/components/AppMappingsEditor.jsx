@@ -275,7 +275,7 @@ export default function AppMappingsEditor({ onClose }) {
               borderRadius: 4,
               fontSize: 12,
               background: feedback.kind === 'error' ? 'rgba(220,38,38,0.1)' : 'rgba(16,185,129,0.1)',
-              color: feedback.kind === 'error' ? '#dc2626' : '#10b981',
+              color: feedback.kind === 'error' ? 'var(--error)' : 'var(--success)',
             }}
           >
             {feedback.message}
@@ -334,7 +334,7 @@ export default function AppMappingsEditor({ onClose }) {
                   <td style={tdStyle}>
                     {row.source === 'override' && <span style={{ color: 'var(--caution, #f59e0b)' }}>Override</span>}
                     {row.source === 'builtin' && <span style={{ color: 'var(--text-secondary)' }}>Built-in</span>}
-                    {row.source === 'deleted' && <span style={{ color: '#dc2626' }}>Hidden</span>}
+                    {row.source === 'deleted' && <span style={{ color: 'var(--error)' }}>Hidden</span>}
                   </td>
                   <td style={tdStyle}>
                     <button style={linkBtn} onClick={() => setEditing(row)}>Edit</button>
@@ -501,7 +501,7 @@ function EditModal({ row, vendorId, onSave, onCancel }) {
           </>
         )}
 
-        {err && <div style={{ color: '#dc2626', fontSize: 11, marginTop: 8 }}>{err}</div>}
+        {err && <div style={{ color: 'var(--error)', fontSize: 11, marginTop: 8 }}>{err}</div>}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
           <button onClick={onCancel} style={secondaryBtn}>Cancel</button>
@@ -593,8 +593,8 @@ const secondaryBtn = {
 };
 const dangerBtn = {
   ...secondaryBtn,
-  color: '#dc2626',
-  borderColor: '#dc2626',
+  color: 'var(--error)',
+  borderColor: 'var(--error)',
 };
 const linkBtn = {
   background: 'none',

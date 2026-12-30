@@ -121,7 +121,7 @@ export default function VPNEditor({ vpnTunnels, onVPNUpdate, viewMode }) {
             <div className="editor-card-body">
               {/* IKE Gateway */}
               <div style={{ marginBottom: 8 }}>
-                <label style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
                   {isSrx ? 'IKE Gateway' : 'IKE Gateway'}
                 </label>
                 <div className="editor-field-row">
@@ -167,7 +167,7 @@ export default function VPNEditor({ vpnTunnels, onVPNUpdate, viewMode }) {
 
               {/* IKE Proposal */}
               <div style={{ marginBottom: 8 }}>
-                <label style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
                   IKE Proposal ({tunnel.ike_proposal?.name || ''})
                 </label>
                 <div className="editor-field-row">
@@ -244,7 +244,7 @@ export default function VPNEditor({ vpnTunnels, onVPNUpdate, viewMode }) {
 
               {/* IPsec Proposal */}
               <div style={{ marginBottom: 8 }}>
-                <label style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
                   IPsec Proposal ({tunnel.ipsec_proposal?.name || ''})
                 </label>
                 <div className="editor-field-row">
@@ -340,7 +340,7 @@ export default function VPNEditor({ vpnTunnels, onVPNUpdate, viewMode }) {
 
               {/* Proxy IDs / Traffic Selectors */}
               <div style={{ marginTop: 8 }}>
-                <label style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' }}>
                   {isSrx ? 'Traffic Selectors' : 'Proxy IDs'} ({(tunnel.proxy_id || []).length})
                 </label>
                 {(tunnel.proxy_id || []).map((pid, pidIndex) => (
