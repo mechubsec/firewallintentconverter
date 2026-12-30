@@ -17,6 +17,10 @@
 
 firewallintentconverter converts PAN-OS, FortiGate, Cisco ASA/FTD, Check Point, SonicWall, Huawei USG, OPNsense, AWS, Azure and Google Cloud firewall configs to Juniper SRX, in your browser. It also audits an existing SRX config or builds a new one from a template. It works without AI, and every output is a draft for you to review, not a production-ready config.
 
+<p align="center">
+  <img src="docs/images/policy-review.png" alt="firewallintentconverter reviewing a sample PAN-OS config: workflow steps, policy table and rule inspector" width="900">
+</p>
+
 ## How to install
 
 ### Manual
