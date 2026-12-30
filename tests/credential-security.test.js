@@ -69,10 +69,10 @@ describe('credential source invariants', () => {
   });
 
   it('documents the split LLM settings storage boundary', () => {
-    const readme = read('README.md');
-    expect(readme).toContain("nonsecret preferences are stored in `localStorage['llm-settings']`");
-    expect(readme).toContain("API key is stored only in `sessionStorage['llm-api-key']` for the current tab session");
-    expect(readme).not.toContain('All LLM configuration is stored in `localStorage`');
+    const reference = read('docs/reference.md');
+    expect(reference).toContain("nonsecret preferences are stored in `localStorage['llm-settings']`");
+    expect(reference).toContain("API key is stored only in `sessionStorage['llm-api-key']` for the current tab session");
+    expect(reference).not.toContain('All LLM configuration is stored in `localStorage`');
   });
 
   it('contains no raw bridge exception reflection', () => {

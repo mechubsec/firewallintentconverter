@@ -1,12 +1,12 @@
 # Contributing to firewallintentconverter
 
-Thanks for considering a contribution. firewallintentconverter is a browser-based tool that converts firewall and cloud security-group configurations (PAN-OS, Junos SRX, FortiGate, Cisco ASA/FTD, Check Point, SonicWall, Huawei USG, OPNsense, AWS Security Groups, Azure NSG, GCP Firewall Rules) into an intermediate format for review and conversion to Juniper SRX — a mechub project, part of the family of open-source, self-hosted network-security automation tooling. See [README.md](README.md) for what it does and [DESIGN.md](DESIGN.md) / [BUILD-PLAN-withoutLLM.md](BUILD-PLAN-withoutLLM.md) for how it's put together.
+Thanks for considering a contribution. firewallintentconverter is a browser-based tool that converts firewall and cloud security-group configurations (PAN-OS, Junos SRX, FortiGate, Cisco ASA/FTD, Check Point, SonicWall, Huawei USG, OPNsense, AWS Security Groups, Azure NSG, GCP Firewall Rules) into an intermediate format for review and conversion to Juniper SRX — a mechub project. See [README.md](README.md) for what it does, [docs/reference.md](docs/reference.md) for every feature, and [DESIGN.md](DESIGN.md) / [BUILD-PLAN-withoutLLM.md](BUILD-PLAN-withoutLLM.md) for how it's put together.
 
 ## Before you start
 
 - Check open issues and PRs first — someone may already be working on it.
 - For anything larger than a small fix, open an issue to discuss the approach before writing code.
-- This project follows mechub's one hard rule, already stated in this repo's own README footer: **deterministic code decides, the model explains, a human approves.** The LLM features here (Translate with LLM, the greenfield interview, the compliance Health Check) may draft a suggested policy translation, flag findings, or propose config — they never get to be the thing that silently becomes the final output or gets pushed to a device. Every LLM-touched rule is marked "LLM Reviewed" and must be explicitly **Accepted** by a human before it counts as final; the deterministic parser, serializer, and validators are what actually produce and validate SRX output. Nothing you contribute should weaken that gate — for example, by auto-accepting LLM output, or by letting a "Pull from Device" / "Push to Mist"-style path apply a change without an explicit human action in between.
+- This project follows mechub's one hard rule, shown at the top of the README: **deterministic code decides, the model explains, a human approves.** The LLM features here (Translate with LLM, the greenfield interview, the compliance Health Check) may draft a suggested policy translation, flag findings, or propose config — they never get to be the thing that silently becomes the final output or gets pushed to a device. Every LLM-touched rule is marked "LLM Reviewed" and must be explicitly **Accepted** by a human before it counts as final; the deterministic parser, serializer, and validators are what actually produce and validate SRX output. Nothing you contribute should weaken that gate — for example, by auto-accepting LLM output, or by letting a "Pull from Device" / "Push to Mist"-style path apply a change without an explicit human action in between.
 
 ## Tech stack
 
@@ -27,21 +27,32 @@ Standalone build (single-file, works from file://, LLM features and PyEZ push st
 npm run build:standalone
 ```
 
-These are the exact scripts defined in `package.json` — there is no separate lint or test script defined there (see below).
+Pack the standalone build into a `.zip` with `npm run zip:standalone`. [docs/reference.md](docs/reference.md#production-build) says how to serve each build.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/parsers/` | One parser per source vendor, all writing the same intermediate JSON |
+| `src/converters/`, `src/conversion/` | Intermediate JSON to SRX `set` commands or XML, and the output contract |
+| `src/analysis/`, `src/validators/`, `src/security/` | Rule analysis, SRX output checks, and handling of untrusted input |
+| `src/data/`, `src/utils/` | Application and security profile mappings |
+| `public/` | The React app: `components/`, `contexts/` (state), `hooks/` (handlers), `utils/`, `styles/`, `data/` |
+| `static/` | Files served as they are: LLM prompts, brand images, font licenses |
+| `standalone/` | Entry point, stubs and end-user guide of the offline build |
+| `tools/pyez-bridge/` | Python bridge that pulls from and pushes to SRX devices |
+
+The app is React 18 with plain CSS and no TypeScript, built with Vite. Parsing, conversion and validation all run in the browser.
+
+Generated SRX output is a validated object: `{ format: 'set', commands: string[] }` or `{ format: 'xml', xml: string }`. Read it only through `src/conversion/conversion-output.js`. Missing, empty, mixed or malformed output is a blocking error, so never replace it with an empty fallback.
 
 ## Tests
 
-There is no `npm test` script yet. Run the suites the same way `.github/workflows/ci.yml` does:
-
 ```sh
-npx vitest run
+npm test
 ```
 
-A handful of suites under `tests/` are self-contained (not vitest-based) and are run directly with Node, e.g.:
-
-```sh
-for f in tests/*.test.js; do grep -q "from 'vitest'" "$f" || node "$f"; done
-```
+This runs the Vitest suites, then the few self-contained suites under `tests/` that run directly with Node. `.github/workflows/ci.yml` runs the same two steps.
 
 If your change touches `tools/pyez-bridge/`, also run its suite:
 
@@ -65,7 +76,7 @@ Never commit real device configs, hostnames, serial numbers, IP addresses, or cr
 - Match the existing commit style visible in `git log`: `type: summary (#NNN)` or `type(scope): summary` (`fix(deps):`, `ci:`, `chore(release):`, etc.).
 - Keep PRs focused on one change.
 - Fill out the PR template, including the exact commands you ran to verify the change.
-- By opening a pull request, you're agreeing your contribution is licensed under this repository's [MIT license](LICENSE), consistent with the notice already in [README.md](README.md#license).
+- By opening a pull request, you're agreeing your contribution is licensed under this repository's [MIT license](LICENSE), unless you explicitly state otherwise.
 
 ## Review process
 
