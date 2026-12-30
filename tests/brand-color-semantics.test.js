@@ -21,8 +21,14 @@ describe('Mechub color semantics', () => {
     expect(componentAndStyleSource.toLowerCase()).not.toContain(color);
   });
 
-  it.each(['#84b135', '#a78bfa', '#db2777', '#be185d', '#c084fc', '#d8b4fe', '#a5b4fc', '#4c1d95', '#3b0764', '#312e81', '#4a1d6a', '#a855f7', '#6366f1', '#ec4899', '#f472b6', '#4dd0c8', '#0d9488', '#7c3aed', '#c4b5fd'])('removes noncanonical decorative/model color %s', color => {
+  it.each(['#84b135', '#a78bfa', '#db2777', '#be185d', '#c084fc', '#d8b4fe', '#a5b4fc', '#4c1d95', '#3b0764', '#312e81', '#4a1d6a', '#a855f7', '#6366f1', '#ec4899', '#f472b6', '#4dd0c8', '#0d9488', '#7c3aed', '#c4b5fd', '#64748b', '#94a3b8', '#3b82f6', '#8b5cf6', '#1a1a2e'])('removes noncanonical decorative/model color %s', color => {
     expect(componentAndStyleSource.toLowerCase()).not.toContain(color);
+  });
+
+  it('uses only defined colour tokens', () => {
+    const defined = new Set(Array.from(componentAndStyleSource.matchAll(/(--[a-z0-9-]+)['"]?\s*:/g), match => match[1]));
+    const used = Array.from(componentAndStyleSource.matchAll(/var\((--[a-z0-9-]+)\s*\)/g), match => match[1]);
+    expect(used.filter(token => !defined.has(token))).toEqual([]);
   });
 
   it('keeps model identity tokenized and provider-neutral', () => {

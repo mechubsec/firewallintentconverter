@@ -18,6 +18,7 @@ import './styles/nav-tree.css';
 import './styles/command-palette.css';
 import './styles/status-bar.css';
 import './styles/brand.css';
+import { startAiTermHighlighter } from './utils/ai-terms.js';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -34,3 +35,5 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </ConfigProvider>
   </React.StrictMode>
 );
+
+startAiTermHighlighter();

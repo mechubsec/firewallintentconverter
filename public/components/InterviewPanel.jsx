@@ -400,7 +400,7 @@ export default function InterviewPanel({
 
         {/* Live Traffic */}
         {typeof selectedRule._hit_count === 'number' && (
-          <div style={{ marginBottom: 16, padding: 12, background: 'var(--bg-elevated)', borderRadius: 8, border: '1px solid var(--border)' }}>
+          <div style={{ marginBottom: 16, padding: 12, background: 'var(--bg-elevated)', borderRadius: 8, border: '1px solid var(--border-color)' }}>
             <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: 'var(--caution)' }}>Live Traffic</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
               <div style={{ textAlign: 'center' }}>
@@ -429,7 +429,7 @@ export default function InterviewPanel({
                 <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>Matched Applications:</div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                   {selectedRule._matched_apps.map(app => (
-                    <span key={app} style={{ background: 'var(--bg-input)', padding: '2px 8px', borderRadius: 10, fontSize: 11 }}>{app}</span>
+                    <span key={app} style={{ background: 'var(--bg-hover)', padding: '2px 8px', borderRadius: 10, fontSize: 11 }}>{app}</span>
                   ))}
                 </div>
               </div>

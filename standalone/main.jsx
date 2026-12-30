@@ -22,6 +22,7 @@ import '../public/styles/command-palette.css';
 import '../public/styles/status-bar.css';
 import './standalone-overrides.css';
 import '../public/styles/brand.css';
+import { startAiTermHighlighter } from '../public/utils/ai-terms.js';
 
 // Force deterministic mode — bypasses LLM disclaimer and disables all AI
 // features via the existing isDeterministicMode() gates in the app.
@@ -42,3 +43,5 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     </ConfigProvider>
   </React.StrictMode>
 );
+
+startAiTermHighlighter();

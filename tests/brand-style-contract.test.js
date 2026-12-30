@@ -30,6 +30,13 @@ describe('Mechub style contract', () => {
     expect(css).toContain('--model-surface: #e7eeff');
   });
 
+  it('themes native form controls in dark, light and automatic mode', () => {
+    const css = read('public/styles/main.css');
+    expect(css).toMatch(/:root \{\s*color-scheme: dark;/);
+    expect(css).toMatch(/:root\[data-theme="light"\] \{\s*color-scheme: light;/);
+    expect(css).toMatch(/:not\(\[data-theme="light"\]\) \{\s*color-scheme: light;/);
+  });
+
   it('loads the final shared control layer in both application entries', () => {
     const brandCss = read('public/styles/brand.css');
     expect(brandCss).toContain('font-family: var(--font-mono)');

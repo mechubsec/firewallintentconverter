@@ -99,8 +99,8 @@ export default function AAAEditor({ aaaConfig, onAAAUpdate, viewMode }) {
     );
   }
 
-  const sectionLabel = { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
-  const typeColors = { radius: '#3b82f6', tacplus: '#f59e0b', ldap: '#10b981', profile: '#8b5cf6', 'auth-order': '#8b5cf6' };
+  const sectionLabel = { fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
+  const typeColors = { radius: 'var(--info)', tacplus: 'var(--warning)', ldap: 'var(--success)', profile: 'var(--text-secondary)', 'auth-order': 'var(--text-secondary)' };
   const typeLabels = { radius: 'RADIUS', tacplus: 'TACACS+', ldap: 'LDAP', profile: 'Auth Profile', 'auth-order': 'System Auth Order' };
 
   return (
@@ -111,7 +111,7 @@ export default function AAAEditor({ aaaConfig, onAAAUpdate, viewMode }) {
             <div className="editor-card-header">
               <span style={{
                 fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
-                color: typeColors[entry.type] || '#94a3b8',
+                color: typeColors[entry.type] || 'var(--text-muted)',
                 marginRight: 8, whiteSpace: 'nowrap',
               }}>{typeLabels[entry.type] || entry.type}</span>
               <input className="editor-inline-input editor-name-input"

@@ -195,7 +195,7 @@ export default function HAEditor({ haConfig, onHAUpdate, viewMode, targetModel }
     );
   }
 
-  const sectionLabel = { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
+  const sectionLabel = { fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
 
   return (
     <div style={{ overflow: 'auto', flex: 1 }}>
@@ -473,7 +473,7 @@ export default function HAEditor({ haConfig, onHAUpdate, viewMode, targetModel }
                           title="Remove" style={{ alignSelf: 'flex-end', marginBottom: 4 }}>x</button>
                       </div>
                       <div style={{ marginLeft: 4 }}>
-                        <label style={{ fontSize: 10, color: '#64748b' }}>Interfaces</label>
+                        <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>Interfaces</label>
                         <ChipEditor
                           values={group.interfaces || []}
                           onAdd={(val) => handleLinkGroupInterfaceAdd(idx, val)}
@@ -585,7 +585,7 @@ export default function HAEditor({ haConfig, onHAUpdate, viewMode, targetModel }
                           title="Remove" style={{ alignSelf: 'flex-end', marginBottom: 4 }}>x</button>
                       </div>
                       <div style={{ marginLeft: 4 }}>
-                        <label style={{ fontSize: 10, color: '#64748b' }}>Interfaces</label>
+                        <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>Interfaces</label>
                         <ChipEditor
                           values={group.interfaces || []}
                           onAdd={(val) => handleLinkGroupInterfaceAdd(idx, val)}

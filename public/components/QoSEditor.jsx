@@ -77,7 +77,7 @@ export default function QoSEditor({ qosConfig, onQoSUpdate, viewMode }) {
     );
   }
 
-  const sectionLabel = { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
+  const sectionLabel = { fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
   const type = (entry) => entry.type || 'scheduler';
 
   return (

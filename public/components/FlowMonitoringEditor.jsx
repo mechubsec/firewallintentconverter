@@ -89,17 +89,17 @@ export default function FlowMonitoringEditor({ flowConfig, onFlowUpdate, viewMod
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Address
                   <input type="text" value={collector.address} onChange={(e) => handleCollectorChange(i, 'address', e.target.value)}
-                    placeholder="10.0.0.1" style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                    placeholder="10.0.0.1" style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
                 </label>
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Port
                   <input type="number" value={collector.port} onChange={(e) => handleCollectorChange(i, 'port', parseInt(e.target.value) || 2055)}
-                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
                 </label>
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Protocol
                   <select value={collector.protocol || 'ipfix'} onChange={(e) => handleCollectorChange(i, 'protocol', e.target.value)}
-                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }}>
+                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }}>
                     <option value="ipfix">IPFIX</option>
                     <option value="netflow-v9">NetFlow v9</option>
                     <option value="sflow">sFlow</option>
@@ -108,10 +108,10 @@ export default function FlowMonitoringEditor({ flowConfig, onFlowUpdate, viewMod
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Source Address
                   <input type="text" value={collector.source_address || ''} onChange={(e) => handleCollectorChange(i, 'source_address', e.target.value)}
-                    placeholder="lo0 IP" style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                    placeholder="lo0 IP" style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
                 </label>
                 <button onClick={() => handleDeleteCollector(i)} title="Remove collector"
-                  style={{ padding: '4px 8px', fontSize: 12, color: 'var(--color-danger)', background: 'none', border: 'none', cursor: 'pointer', alignSelf: 'end' }}>
+                  style={{ padding: '4px 8px', fontSize: 12, color: 'var(--error)', background: 'none', border: 'none', cursor: 'pointer', alignSelf: 'end' }}>
                   Del
                 </button>
               </div>
@@ -131,12 +131,12 @@ export default function FlowMonitoringEditor({ flowConfig, onFlowUpdate, viewMod
               <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 Input Rate (1:N)
                 <input type="number" value={config.sampling.input_rate || 1000} onChange={(e) => handleSamplingChange('input_rate', parseInt(e.target.value) || 1000)}
-                  style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                  style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
               </label>
               <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 Run Length
                 <input type="number" value={config.sampling.run_length || 0} onChange={(e) => handleSamplingChange('run_length', parseInt(e.target.value) || 0)}
-                  style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                  style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
               </label>
             </div>
             <div>
@@ -175,12 +175,12 @@ export default function FlowMonitoringEditor({ flowConfig, onFlowUpdate, viewMod
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Name
                   <input type="text" value={tpl.name} onChange={(e) => handleTemplateChange(i, 'name', e.target.value)}
-                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
                 </label>
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Flow Type
                   <select value={tpl.flow_type || 'ipv4'} onChange={(e) => handleTemplateChange(i, 'flow_type', e.target.value)}
-                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }}>
+                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }}>
                     <option value="ipv4">IPv4</option>
                     <option value="ipv6">IPv6</option>
                   </select>
@@ -188,15 +188,15 @@ export default function FlowMonitoringEditor({ flowConfig, onFlowUpdate, viewMod
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Active Timeout
                   <input type="number" value={tpl.active_timeout || 60} onChange={(e) => handleTemplateChange(i, 'active_timeout', parseInt(e.target.value) || 60)}
-                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
                 </label>
                 <label style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                   Refresh Rate
                   <input type="number" value={tpl.refresh_rate || 1000} onChange={(e) => handleTemplateChange(i, 'refresh_rate', parseInt(e.target.value) || 1000)}
-                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-input)' }} />
+                    style={{ width: '100%', marginTop: 2, padding: '4px 6px', fontSize: 13, border: '1px solid var(--border-color)', borderRadius: 4, background: 'var(--bg-tertiary)' }} />
                 </label>
                 <button onClick={() => handleDeleteTemplate(i)} title="Remove template"
-                  style={{ padding: '4px 8px', fontSize: 12, color: 'var(--color-danger)', background: 'none', border: 'none', cursor: 'pointer', alignSelf: 'end' }}>
+                  style={{ padding: '4px 8px', fontSize: 12, color: 'var(--error)', background: 'none', border: 'none', cursor: 'pointer', alignSelf: 'end' }}>
                   Del
                 </button>
               </div>

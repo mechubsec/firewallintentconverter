@@ -216,9 +216,9 @@ export default function Day2OpsPanel() {
             value={day2.deviceName}
             onChange={(evt) => day2.setDeviceName(evt.target.value)}
             style={{
-              background: 'var(--bg-input, var(--bg-card))',
+              background: 'var(--bg-tertiary)',
               color: 'var(--text-primary)',
-              border: '1px solid var(--border)',
+              border: '1px solid var(--border-color)',
               borderRadius: 4,
               padding: '3px 8px',
               fontSize: 12,
@@ -295,7 +295,7 @@ export default function Day2OpsPanel() {
             marginBottom: 16,
           }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid var(--border)' }}>
+              <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
                 <th style={{ padding: '6px 8px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600, width: 36 }}>#</th>
                 <th style={{ padding: '6px 8px', textAlign: 'left', color: 'var(--text-muted)', fontWeight: 600 }}>Application</th>
                 <th style={{ padding: '6px 8px', textAlign: 'right', color: 'var(--text-muted)', fontWeight: 600 }}>Sessions</th>
@@ -305,7 +305,7 @@ export default function Day2OpsPanel() {
               {summary.topApps.map((appEntry, idx) => (
                 <tr
                   key={appEntry.application}
-                  style={{ borderBottom: '1px solid var(--border-subtle, rgba(255,255,255,0.05))' }}
+                  style={{ borderBottom: '1px solid var(--border-color)' }}
                 >
                   <td style={{ padding: '5px 8px', color: 'var(--text-muted)' }}>{idx + 1}</td>
                   <td style={{ padding: '5px 8px', color: 'var(--text-primary)' }}>{appEntry.application}</td>
@@ -341,9 +341,9 @@ export default function Day2OpsPanel() {
               onChange={(evt) => handlePollIntervalChange(Number(evt.target.value))}
               disabled={!day2.deviceName}
               style={{
-                background: 'var(--bg-input, var(--bg-card))',
+                background: 'var(--bg-tertiary)',
                 color: 'var(--text-primary)',
-                border: '1px solid var(--border)',
+                border: '1px solid var(--border-color)',
                 borderRadius: 4,
                 padding: '3px 8px',
                 fontSize: 12,

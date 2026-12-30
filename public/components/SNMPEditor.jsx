@@ -111,8 +111,8 @@ export default function SNMPEditor({ snmpConfig, onSNMPUpdate, viewMode }) {
     );
   }
 
-  const sectionLabel = { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
-  const typeColors = { community: '#f59e0b', 'trap-group': '#3b82f6', 'v3-user': '#8b5cf6' };
+  const sectionLabel = { fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
+  const typeColors = { community: 'var(--warning)', 'trap-group': 'var(--info)', 'v3-user': 'var(--text-secondary)' };
   const typeLabels = { community: 'Community', 'trap-group': 'Trap Group', 'v3-user': 'SNMPv3 User' };
 
   return (
@@ -123,7 +123,7 @@ export default function SNMPEditor({ snmpConfig, onSNMPUpdate, viewMode }) {
             <div className="editor-card-header">
               <span style={{
                 fontSize: 10, fontWeight: 600, textTransform: 'uppercase',
-                color: typeColors[entry.type] || '#94a3b8',
+                color: typeColors[entry.type] || 'var(--text-muted)',
                 marginRight: 8, whiteSpace: 'nowrap',
               }}>{typeLabels[entry.type] || entry.type}</span>
               <input className="editor-inline-input editor-name-input"

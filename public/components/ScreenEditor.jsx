@@ -117,7 +117,7 @@ export default function ScreenEditor({
   /** Convert empty string to null, otherwise to number */
   const toNullableNum = (val) => val === '' ? null : Number(val);
 
-  const sectionLabel = { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
+  const sectionLabel = { fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
   const checkField = { width: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6 };
 
   // --- Preset Toolbar ---

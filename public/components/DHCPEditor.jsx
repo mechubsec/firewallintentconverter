@@ -92,7 +92,7 @@ export default function DHCPEditor({ dhcpConfig, onDHCPUpdate, viewMode }) {
     );
   }
 
-  const sectionLabel = { fontSize: 11, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
+  const sectionLabel = { fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4, display: 'block' };
 
   return (
     <div style={{ overflow: 'auto', flex: 1 }}>
@@ -155,7 +155,7 @@ export default function DHCPEditor({ dhcpConfig, onDHCPUpdate, viewMode }) {
                     </div>
                   </div>
                   <div style={{ marginTop: 6 }}>
-                    <label style={{ fontSize: 10, color: '#64748b' }}>Address Pools</label>
+                    <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>Address Pools</label>
                     <ChipEditor
                       values={entry.pools || []}
                       onAdd={(val) => handleChipAdd(index, 'pools', val)}
@@ -164,7 +164,7 @@ export default function DHCPEditor({ dhcpConfig, onDHCPUpdate, viewMode }) {
                     />
                   </div>
                   <div style={{ marginTop: 6 }}>
-                    <label style={{ fontSize: 10, color: '#64748b' }}>DNS Servers</label>
+                    <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>DNS Servers</label>
                     <ChipEditor
                       values={entry.dns_servers || []}
                       onAdd={(val) => handleChipAdd(index, 'dns_servers', val)}
@@ -211,7 +211,7 @@ export default function DHCPEditor({ dhcpConfig, onDHCPUpdate, viewMode }) {
                     </div>
                   </div>
                   <div style={{ marginTop: 6 }}>
-                    <label style={{ fontSize: 10, color: '#64748b' }}>Interfaces</label>
+                    <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>Interfaces</label>
                     <ChipEditor
                       values={entry.interfaces || []}
                       onAdd={(val) => handleChipAdd(index, 'interfaces', val)}
@@ -220,7 +220,7 @@ export default function DHCPEditor({ dhcpConfig, onDHCPUpdate, viewMode }) {
                     />
                   </div>
                   <div style={{ marginTop: 6 }}>
-                    <label style={{ fontSize: 10, color: '#64748b' }}>DNS Servers</label>
+                    <label style={{ fontSize: 10, color: 'var(--text-muted)' }}>DNS Servers</label>
                     <ChipEditor
                       values={entry.dns_servers || []}
                       onAdd={(val) => handleChipAdd(index, 'dns_servers', val)}
