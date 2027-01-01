@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Domain names, e-mail addresses and BGP AS numbers that the page hides are put
+  back into converter output. This resolves a known limitation of 1.5.0. A value
+  that cannot be written back safely is reported, and Push is refused.
+- BGP settings were lost when the page hid their AS numbers. Parse the original
+  configuration again if a project or output came from an earlier version.
+
 ## [1.5.0] - 2026-12-25
 
 **Version 1.4.1 and earlier could export wrong addresses.** The page hides
@@ -252,6 +261,7 @@ OPNsense import has not been checked against a real firewall either.
   loaded on an SRX: run a commit check before you use it.
 - Domain names, e-mail addresses and BGP AS numbers are hidden but not restored
   in the output, so check `dns-name` and AS number lines.
+  *Resolved, see Unreleased.*
 - FortiGate DoS policies: the screen goes to a zone named like the interface, such as
   `wan1`. Attach it to the zone that holds the interface.
 - GCP rules for a whole protocol without ports, such as `tcp` or `esp`: the rule uses an
