@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- The sanitizer covers more settings: more places that hold a domain name, a
+  server's name or a BGP AS number, and the Huawei `sysname`. The device name is
+  now put back into converter output with the other values. If merged
+  configurations have different device names, it is reported and Push is refused.
+
 ### Fixed
 - Domain names, e-mail addresses and BGP AS numbers that the page hides are put
   back into converter output. This resolves a known limitation of 1.5.0. A value

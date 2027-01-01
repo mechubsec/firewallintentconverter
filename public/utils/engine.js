@@ -283,8 +283,8 @@ export function sanitizeConfig(configText, otherTables = []) {
     v === 'sanitized-fw' || v === '(sanitized)';
 
   const getOrCreateDomain = (original) => {
-    // The converter has to see a wildcard
-    const wildcard = original.startsWith('*.') ? '*.' : '';
+    // The converter has to see a wildcard, and Check Point's leading dot
+    const wildcard = original.match(/^\*?\./)?.[0] ?? '';
     return wildcard + placeholderFor('domain', original.slice(wildcard.length), index => `example-${index}.net`);
   };
 
@@ -472,23 +472,39 @@ export function sanitizeConfig(configText, otherTables = []) {
     (match, open, value, close) => `${open}${hideAs(value)}${close}`
   );
 
-  // CLI: router bgp <num>, neighbor X remote-as <num>, peer-as <num>, FortiGate "set as <num>"
+  // CLI: router bgp <num>, neighbor X remote-as <num>, peer-as <num>, FortiGate "set as <num>",
+  // Huawei "bgp <num>" and "as-number <num>", and the AS lists of path prepends
   sanitized = sanitized.replace(
-    /((?:autonomous-system|router\s+bgp|remote-as|local-as|peer-as|set\s+as)\s+)(\d+(?:\.\d+)?)/gi,
-    (match, prefix, value) => `${prefix}${hideAs(value)}`
+    /((?:autonomous-system|router\s+bgp|remote-as|local-as|peer-as|set\s+as|as-number|apply\s+as-path|as-path[\s-]+prepend|confederation\s+(?:id|identifier|peer-as)|^[ \t]*bgp(?=[ \t]+\d))\s+"?)(\d+(?:\.\d+)?(?:[ \t]+\d+(?:\.\d+)?)*)/gim,
+    (match, prefix, values) => prefix + values.replace(/\d+(?:\.\d+)?/g, hideAs)
   );
 
   // ==========================================================================
   // PASS 10: Device hostname
   // ==========================================================================
 
+  // One placeholder for every device name: restore reports it when two of them differ
+  const hideDeviceName = original => {
+    counter.device_hostname++;
+    replacements.push({ type: 'device_hostname', placeholder: 'sanitized-fw', original: original.replace(/^"|[";]+$/g, ''), restore: true });
+  };
+
+  // Huawei: sysname DEVICE_NAME
+  sanitized = sanitized.replace(
+    /^(\s*sysname\s+)(\S+)/gm,
+    (match, prefix, value) => {
+      if (value === 'sanitized-fw') return match;
+      hideDeviceName(value);
+      return `${prefix}sanitized-fw`;
+    }
+  );
+
   // ASA: hostname DEVICE_NAME
   sanitized = sanitized.replace(
     /^(\s*hostname\s+)(\S+)/gm,
     (match, prefix, value) => {
       if (value === 'sanitized-fw') return match;
-      counter.device_hostname++;
-      replacements.push({ type: 'device_hostname', placeholder: 'sanitized-fw', original: value });
+      hideDeviceName(value);
       return `${prefix}sanitized-fw`;
     }
   );
@@ -499,8 +515,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     (match, prefix, value) => {
       const trimmed = value.trim().replace(/^"|"$/g, '');
       if (trimmed === 'sanitized-fw') return match;
-      counter.device_hostname++;
-      replacements.push({ type: 'device_hostname', placeholder: 'sanitized-fw', original: trimmed });
+      hideDeviceName(trimmed);
       return `${prefix}"sanitized-fw"`;
     }
   );
@@ -510,8 +525,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     /(<hostname>)([^<]+)(<\/hostname>)/gi,
     (match, open, value, close) => {
       if (value.trim() === 'sanitized-fw') return match;
-      counter.device_hostname++;
-      replacements.push({ type: 'device_hostname', placeholder: 'sanitized-fw', original: value.trim() });
+      hideDeviceName(value.trim());
       return `${open}sanitized-fw${close}`;
     }
   );
@@ -522,8 +536,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     (match, prefix, value) => {
       const clean = value.replace(/;$/, '');
       if (clean === 'sanitized-fw') return match;
-      counter.device_hostname++;
-      replacements.push({ type: 'device_hostname', placeholder: 'sanitized-fw', original: clean });
+      hideDeviceName(clean);
       return `${prefix}sanitized-fw${value.endsWith(';') ? ';' : ''}`;
     }
   );
@@ -568,6 +581,26 @@ export function sanitizeConfig(configText, otherTables = []) {
       return `${prefix}${getOrCreateDomain(value)}`;
     }
   );
+
+  // Other settings that hold a domain name or a server's name. Only dotted names
+  // that end in letters are hidden, so addresses and interface units stay.
+  const hideNames = text => text.replace(
+    /(?<![\p{L}\p{N}_.@/-])(?:\*\.|\.)?(?:[\p{L}\p{N}_-]+\.)+\p{L}[\p{L}\p{N}-]*(?![\p{L}\p{N}_.@-])/gu,
+    name => (/^example-\d+\.net$|^(?:\*\.)example-\d+\.net$/.test(name) ? name : getOrCreateDomain(name))
+  );
+  // The rest of the line: FortiGate, ASA and SRX take lists of names
+  sanitized = sanitized.replace(
+    /^(.*?(?:set[ \t]+(?:domain|server|ddns-domain|remote-gw-ddns)|(?<![\w-])(?:wildcard-)?fqdn(?:[ \t]+v[46])?|(?<![\w-])(?:dns-name|domain-search|smtp-server|loghost|unicast-server|(?:dns|add)[ \t]+domain|ip[ \t]+domain[ \t]+name|ntp[ \t]+server|default-domain[ \t]+value|split-dns[ \t]+value|(?:dynamic|local-identity|remote-identity)[ \t]+hostname))[ \t]+)(.+)$/gm,
+    (match, prefix, rest) => prefix + hideNames(rest)
+  );
+
+  // PAN-OS XML
+  sanitized = sanitized.replace(/(<(domain|domain-name)>)([^<]+)(?=<\/\2>)/g, (match, open, tag, value) => open + hideNames(value));
+  sanitized = sanitized.replace(/<dns-suffix>(?:\s*<member>[^<]*<\/member>)*/g, block => block.replace(/>[^<]+</g, hideNames));
+
+  // SonicWall API JSON, and Check Point's DNS-domain objects, whose names start with a dot
+  sanitized = sanitized.replace(/("(?:domain|dns-domain|domain-name)"\s*:\s*)("[^"]*")/g, (match, key, value) => key + hideNames(value));
+  sanitized = sanitized.replace(/"\.[^"\s]+"/g, hideNames);
 
   // ==========================================================================
   // PASS 12: Email addresses
