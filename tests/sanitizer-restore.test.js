@@ -9,24 +9,7 @@ const roundtrip = (text, otherTables) => {
   const { text: restored, unresolved } = restoreSanitized(result.sanitizedText, result.replacements);
   return { ...result, restored, unresolved };
 };
-// Domain names and e-mail addresses are hidden but not restored.
-const NOT_RESTORED = {
-  complex: ['set security address-book global address cdn-external dns-name cdn.acmecorp.example.com'],
-  edgeCases: [
-    'set security address-book global address cdn-edge dns-name edge.cdn.example.com',
-    'set security address-book global address cloud-api dns-name api.cloudservice.example.com',
-  ],
-  realworld: [
-    'set security address-book global address Cloud-Panorama dns-name panorama.mgmt.example.com',
-    'set security address-book global address ldap-mfa.idp.example.com dns-name ldap-mfa.idp.example.com',
-    'set security address-book global address ldap.idp.example.com dns-name ldap.idp.example.com',
-  ],
-  gcp_fw_complex: [
-    'set security policies global policy prod-allow-backend-to-cloudsql-sa match destination-address sa-cloudsql-sa',
-    'set security policies global policy prod-allow-frontend-to-backend-sa match destination-address sa-backend-sa',
-  ],
-};
-// Hidden AS and interface numbers stay hidden, so lines that carry them cannot compare.
+// Hidden interface numbers stay hidden, so lines that carry them cannot compare.
 const HIDES_ROUTING = ['basic', 'srx_basic', 'fortigate_basic', 'cisco_basic'];
 const addressPairs = ({ replacements }) => Object.fromEntries(replacements
   .filter(entry => entry.type === 'private_ip' || entry.type === 'public_ip' || entry.type === 'ipv6')
@@ -504,7 +487,7 @@ describe('bundled samples: the whole sanitizer', () => {
     const restored = comparable(result.text);
     expect(result.unresolved).toEqual([]);
     if (!HIDES_ROUTING.includes(name)) {
-      expect(expected.filter(line => !restored.includes(line))).toEqual(NOT_RESTORED[name] || []);
+      expect(expected.filter(line => !restored.includes(line))).toEqual([]);
     }
     const addresses = lines => new Set(lines.join('\n').match(/\d+\.\d+\.\d+\.\d+(\/\d+)?/g));
     // A hidden interface name maps to another port, which can keep an address the raw run drops.

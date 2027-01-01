@@ -17,10 +17,18 @@ const SUBNET_MASKS = new Set(Array.from({ length: 33 }, (_, prefix) =>
 const V4_SOURCE = String.raw`(?<!\d)\d{1,3}(?:\.\d{1,3}){3}(?!\d)`;
 const V6_SOURCE = String.raw`(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F]{0,4})(?![\w:]|\.\d)`;
 const ADDRESS_RE = new RegExp(`${V6_SOURCE}|${V4_SOURCE}`, 'g');
+// Hidden domains, e-mail addresses and AS numbers (see sanitizeConfig)
+const VALUE_SOURCE = String.raw`(?<![A-Za-z0-9])example-\d+\.net(?![A-Za-z0-9-]|\.[A-Za-z0-9])`
+  + String.raw`|(?<![A-Za-z0-9._%+-])user-\d+@example\.net(?![A-Za-z0-9-])|(?<!\d)42000\d{5}(?!\d)`
+  // The GCP parser names a service account's group "sa-" and the part before the "@"
+  + String.raw`|(?<![A-Za-z0-9_-])sa-user-\d+(?![A-Za-z0-9_@-])`;
+const VALUE_RE = new RegExp(VALUE_SOURCE, 'g');
+// What such a value may be when written back unescaped into set commands or XML
+const SAFE_VALUE = { domain: /^[\p{L}\p{N}_.-]+$/u, email: /^[A-Za-z0-9._%+@-]+$/, bgp: /^\d+(?:\.\d+)?$/ };
 // The same digit boundaries as ADDRESS_RE, so whatever was replaced can be restored.
 // The third form is an address spelled into a name with "-" or "_".
 const RESTORE_RE = new RegExp(`${V6_SOURCE}|${V4_SOURCE}|(?<!\\d)\\d{3}([-_])\\d{1,3}\\1\\d{1,3}\\1\\d{1,3}(?!\\d)`
-  + '|(?<![A-Za-z0-9])(?:zone|obj|intf)-\\d+', 'g');
+  + `|(?<![A-Za-z0-9])(?:zone|obj|intf)-\\d+|${VALUE_SOURCE}`, 'g');
 
 const PREFIX_AFTER_RE = /\/(\d{1,3})(?![\d.])/y;
 const MASK_AFTER_RE = /(?:\/|[ \t]+)(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])/y;
@@ -445,6 +453,7 @@ export function hiddenTextRefusal(text, { hiddenText, sanitizationTable: table }
     ? placeholders * 2 >= entries.length && placeholders > count('original')
     : placeholders > 0;
   const names = new Set(text.match(NAME_PLACEHOLDER_RE));
+  for (const value of text.match(VALUE_RE) || []) names.add(value);
   if (!addressesLost && !table.some(entry => entry.restore && names.has(entry.placeholder) && !text.includes(entry.original))) return null;
   return `This text still holds placeholders${legacy ? ' from a project saved by an earlier version' : ''}, and what they stand for would be lost. `
     + 'Load the original configuration with your changes, or reload the page first if this is another configuration.';
@@ -512,6 +521,12 @@ function readTable(table) {
     exact.set(placeholder, original);
   };
   for (const { type, placeholder, original, restore } of table || []) {
+    // Earlier versions did not mark domains and e-mail addresses as restorable.
+    if (Object.hasOwn(SAFE_VALUE, type)) {
+      if (SAFE_VALUE[type].test(original)) set(placeholder, original);
+      else conflicts.add(placeholder);
+      continue;
+    }
     if (!restore) continue;
     if (type === 'ip_block' || type === 'ip_supernet') {
       const [address, prefix] = placeholder.split('/');
@@ -529,6 +544,14 @@ function readTable(table) {
     } else {
       set(placeholder, original);
     }
+  }
+  const accounts = (table || []).filter(entry => entry.type === 'email');
+  for (const { placeholder, original } of accounts) {
+    const [local] = original.split('@');
+    const short = `sa-${placeholder.split('@')[0]}`;
+    // Two accounts of one name must not be written as two definitions of it.
+    if (accounts.some(other => other.original !== original && other.original.split('@')[0] === local)) conflicts.add(short);
+    else set(short, sanitizeJunosName(`sa-${local}`));
   }
   return { exact, blocks, names, conflicts, set };
 }
@@ -594,7 +617,8 @@ export function restoreSanitized(text, table) {
   // Names were recorded after the addresses in them were replaced ("h-10.0.0.1").
   for (const { placeholder, original } of data.names) {
     // Addresses only: a user's own name such as "obj-1" is not a placeholder.
-    const name = original.replace(ADDRESS_RE, token => restoreAddress(token, parseAddress(token) ?? { family: 4, value: 0n }, null, data) ?? token);
+    const name = original.replace(ADDRESS_RE, token => restoreAddress(token, parseAddress(token) ?? { family: 4, value: 0n }, null, data) ?? token)
+      .replace(VALUE_RE, token => data.exact.get(token) ?? token);
     // The converter cleans source names this way (no spaces, no leading digit).
     data.set(placeholder, sanitizeJunosName(name));
   }

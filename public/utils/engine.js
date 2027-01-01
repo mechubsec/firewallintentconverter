@@ -252,9 +252,27 @@ export function sanitizeConfig(configText, otherTables = []) {
     email: 0, url: 0, description: 0,
   };
 
-  // Deterministic maps — same input always gets the same placeholder.
-  const domainMap = new Map();
-  const emailMap = new Map();
+  // Restored into output: one value keeps one placeholder, also across merge slots.
+  const known = new Map();
+  const taken = new Set();
+  for (const { type, placeholder, original, restore } of otherTables.flat()) {
+    taken.add(placeholder);
+    if (restore && ['domain', 'email', 'bgp'].includes(type)) known.set(`${type} ${original}`, placeholder);
+  }
+  const own = new Map();
+  const placeholderFor = (type, original, make) => {
+    const key = `${type} ${original}`;
+    if (own.has(key)) return own.get(key);
+    let placeholder = known.get(key);
+    // The config's own "example-0.net" must not become the placeholder of another value
+    while (placeholder === undefined) {
+      const candidate = make(counter[type]++);
+      if (!taken.has(candidate) && !configText.includes(candidate)) placeholder = candidate;
+    }
+    own.set(key, placeholder);
+    replacements.push({ type, placeholder, original, restore: true });
+    return placeholder;
+  };
 
   let sanitized = secretResult.text;
 
@@ -265,12 +283,9 @@ export function sanitizeConfig(configText, otherTables = []) {
     v === 'sanitized-fw' || v === '(sanitized)';
 
   const getOrCreateDomain = (original) => {
-    if (domainMap.has(original)) return domainMap.get(original);
-    const idx = counter.domain++;
-    const placeholder = `example-${idx}.net`;
-    domainMap.set(original, placeholder);
-    replacements.push({ type: 'domain', placeholder, original });
-    return placeholder;
+    // The converter has to see a wildcard
+    const wildcard = original.startsWith('*.') ? '*.' : '';
+    return wildcard + placeholderFor('domain', original.slice(wildcard.length), index => `example-${index}.net`);
   };
 
   // ==========================================================================
@@ -449,47 +464,18 @@ export function sanitizeConfig(configText, otherTables = []) {
   // PASS 8: BGP AS numbers
   // ==========================================================================
 
-  sanitized = sanitized.replace(
-    /(<(?:local-as|peer-as|autonomous-system|local-as-number|remote-as)>)(\d+)(<\/)/gi,
-    (match, open, value, close) => {
-      const idx = counter.bgp++;
-      const placeholder = `SANITIZED_BGP_AS_${idx}`;
-      replacements.push({ type: 'bgp', placeholder, original: value });
-      return `${open}${placeholder}${close}`;
-    }
-  );
+  // A number, so that parsers keep the BGP config. 4200000000 and up is private-use space.
+  const hideAs = value => placeholderFor('bgp', value, index => String(4200000000 + index));
 
   sanitized = sanitized.replace(
-    /(autonomous-system\s+)(\d+)/gi,
-    (match, prefix, value) => {
-      if (value.startsWith('SANITIZED_')) return match;
-      const idx = counter.bgp++;
-      const placeholder = `SANITIZED_BGP_AS_${idx}`;
-      replacements.push({ type: 'bgp', placeholder, original: value });
-      return `${prefix}${placeholder}`;
-    }
+    /(<(?:local-as|peer-as|autonomous-system|local-as-number|remote-as)>)(\d+(?:\.\d+)?)(<\/)/gi,
+    (match, open, value, close) => `${open}${hideAs(value)}${close}`
   );
 
-  // CLI: router bgp <num>, neighbor X remote-as <num>
+  // CLI: router bgp <num>, neighbor X remote-as <num>, peer-as <num>, FortiGate "set as <num>"
   sanitized = sanitized.replace(
-    /(router\s+bgp\s+)(\d+)/gi,
-    (match, prefix, value) => {
-      if (value.startsWith('SANITIZED_')) return match;
-      const idx = counter.bgp++;
-      const placeholder = `SANITIZED_BGP_AS_${idx}`;
-      replacements.push({ type: 'bgp', placeholder, original: value });
-      return `${prefix}${placeholder}`;
-    }
-  );
-
-  sanitized = sanitized.replace(
-    /(neighbor\s+\S+\s+remote-as\s+)(\d+)/gi,
-    (match, prefix, value) => {
-      const idx = counter.bgp++;
-      const placeholder = `SANITIZED_BGP_AS_${idx}`;
-      replacements.push({ type: 'bgp', placeholder, original: value });
-      return `${prefix}${placeholder}`;
-    }
+    /((?:autonomous-system|router\s+bgp|remote-as|local-as|peer-as|set\s+as)\s+)(\d+(?:\.\d+)?)/gi,
+    (match, prefix, value) => `${prefix}${hideAs(value)}`
   );
 
   // ==========================================================================
@@ -574,13 +560,12 @@ export function sanitizeConfig(configText, otherTables = []) {
     }
   );
 
-  // Generic: domain-name <fqdn> / set domain-name <fqdn>
+  // Generic: domain-name <fqdn> / set domain-name <fqdn>; quotes and ";" stay around the placeholder
   sanitized = sanitized.replace(
-    /((?:set\s+)?domain-name\s+)(\S+)/gi,
+    /((?:set\s+)?domain-name\s+"?)([^\s";]+)/gi,
     (match, prefix, value) => {
-      const clean = value.replace(/;$/, '');
-      if (clean.startsWith('example-') && clean.endsWith('.net')) return match;
-      return `${prefix}${getOrCreateDomain(clean)}${value.endsWith(';') ? ';' : ''}`;
+      if (value.startsWith('example-') && value.endsWith('.net')) return match;
+      return `${prefix}${getOrCreateDomain(value)}`;
     }
   );
 
@@ -592,12 +577,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     /\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b/g,
     (match) => {
       if (match.endsWith('@example.net')) return match;
-      if (emailMap.has(match)) return emailMap.get(match);
-      const idx = counter.email++;
-      const placeholder = `user-${idx}@example.net`;
-      emailMap.set(match, placeholder);
-      replacements.push({ type: 'email', placeholder, original: match });
-      return placeholder;
+      return placeholderFor('email', match, index => `user-${index}@example.net`);
     }
   );
 
@@ -609,7 +589,7 @@ export function sanitizeConfig(configText, otherTables = []) {
     /((?:https?|ldaps?|ftp):\/\/)([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})((?::\d+)?(?:\/[^\s"<>]*)?)/gi,
     (match, protocol, domain, pathAndPort) => {
       if (domain.startsWith('example-') && domain.endsWith('.net')) return match;
-      const replacementDomain = domainMap.has(domain) ? domainMap.get(domain) : getOrCreateDomain(domain);
+      const replacementDomain = getOrCreateDomain(domain);
       counter.url++;
       replacements.push({ type: 'url', placeholder: `${protocol}${replacementDomain}${pathAndPort}`, original: match });
       return `${protocol}${replacementDomain}${pathAndPort}`;
