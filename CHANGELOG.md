@@ -20,6 +20,9 @@ All notable changes to this project will be documented in this file.
   earlier version.
 - BGP settings were lost when the page hid their AS numbers. Parse the original
   configuration again if a project or output came from an earlier version.
+- Merging several firewalls now warns when two of them use the same SRX port, and
+  names them. No port is changed: map the interfaces apart. This resolves a known
+  limitation of 1.5.0.
 
 ## [1.5.0] - 2026-12-25
 
@@ -278,7 +281,7 @@ OPNsense import has not been checked against a real firewall either.
   application that is a deactivated placeholder in set commands and missing in XML.
   Define it before you commit. *Resolved, see Unreleased.*
 - Merging several firewalls does not check whether two of them use the same SRX port.
-  Map the interfaces first.
+  Map the interfaces first. *Resolved, see Unreleased.*
 
 ## [1.4.1] - 2026-11-12
 
