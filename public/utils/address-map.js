@@ -20,11 +20,13 @@ const ADDRESS_RE = new RegExp(`${V6_SOURCE}|${V4_SOURCE}`, 'g');
 // Hidden domains, e-mail addresses and AS numbers (see sanitizeConfig)
 const VALUE_SOURCE = String.raw`(?<![A-Za-z0-9])example-\d+\.net(?![A-Za-z0-9-]|\.[A-Za-z0-9])`
   + String.raw`|(?<![A-Za-z0-9._%+-])user-\d+@example\.net(?![A-Za-z0-9-])|(?<!\d)42000\d{5}(?!\d)`
+  + String.raw`|(?<![A-Za-z0-9_-])sanitized-fw(?![A-Za-z0-9_-])`
   // The GCP parser names a service account's group "sa-" and the part before the "@"
   + String.raw`|(?<![A-Za-z0-9_-])sa-user-\d+(?![A-Za-z0-9_@-])`;
 const VALUE_RE = new RegExp(VALUE_SOURCE, 'g');
 // What such a value may be when written back unescaped into set commands or XML
-const SAFE_VALUE = { domain: /^[\p{L}\p{N}_.-]+$/u, email: /^[A-Za-z0-9._%+@-]+$/, bgp: /^\d+(?:\.\d+)?$/ };
+const SAFE_VALUE = { domain: /^[\p{L}\p{N}_.-]+$/u, email: /^[A-Za-z0-9._%+@-]+$/, bgp: /^\d+(?:\.\d+)?$/,
+  device_hostname: /^[\p{L}\p{N}_.-]+$/u };
 // The same digit boundaries as ADDRESS_RE, so whatever was replaced can be restored.
 // The third form is an address spelled into a name with "-" or "_".
 const RESTORE_RE = new RegExp(`${V6_SOURCE}|${V4_SOURCE}|(?<!\\d)\\d{3}([-_])\\d{1,3}\\1\\d{1,3}\\1\\d{1,3}(?!\\d)`
