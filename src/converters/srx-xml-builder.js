@@ -23,7 +23,9 @@ import {
 } from '../security/junos-serialization.js';
 import { findNegationIssues, findPolicyReferenceIssues, findUnresolvedServiceGroups, isEmittableSchedule } from '../security/policy-reference-integrity.js';
 import { ikeCredentialWarning, mapAction, mapAuthAlgorithm, resolveIkeExternalInterface, tunnelBindInterface, usesPreSharedKey } from './srx-converter.js';
-import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
+import {
+  resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort, findSharedPortWarnings,
+} from './srx-lag-mapping.js';
 import { validateJunosInput } from '../security/junos-input-validation.js';
 import { encodeJunosZonePair } from '../security/junos-identifier-identity.js';
 import {
@@ -3569,7 +3571,9 @@ export function buildMergedSrxXml(configSlots, crossLsLinks = [], globalConfig =
     )),
   };
   const allLines = [];
-  const allWarnings = [...identifiers.warnings, ...separatedSlots.warnings];
+  const allWarnings = [
+    ...identifiers.warnings, ...separatedSlots.warnings, ...findSharedPortWarnings(configSlots),
+  ];
   const perLsSummaries = [];
 
   allLines.push('<?xml version="1.0" encoding="UTF-8"?>');

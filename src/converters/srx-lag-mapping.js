@@ -1,5 +1,7 @@
 import { createWarning } from '../parsers/parser-utils.js';
-import { mapInterfaceName } from './srx-interface-names.js';
+import {
+  mapInterfaceName, mapPhysicalInterface, separateInterfacePorts, withDefaultInterfaceMappings,
+} from './srx-interface-names.js';
 
 /**
  * Resolves the ONE effective Junos name of each aggregate/redundant interface and
@@ -75,4 +77,43 @@ export function resolveLagMemberPort(lag, index, interfaceMappings) {
   const sourceName = lag.source_members?.[index];
   const mapped = sourceName && interfaceMappings[sourceName] ? interfaceMappings[sourceName] : mapInterfaceName(lag.members[index], interfaceMappings);
   return mapped.split('.')[0];
+}
+
+/**
+ * Warns for each SRX port that more than one firewall of a merge uses. Logical
+ * systems share the chassis, so the user has to map them apart: nothing is moved.
+ *
+ * @param {{lsName: string, intermediateConfig: Object, interfaceMappings?: Object}[]} configSlots - merge slots
+ * @returns {Object[]} warnings that name the firewalls
+ */
+export function findSharedPortWarnings(configSlots) {
+  const users = new Map(); // SRX port -> firewall names
+  for (const { lsName, intermediateConfig: config, interfaceMappings = {} } of configSlots) {
+    // The same steps, in the same order, as a single conversion takes.
+    const lags = resolveLagInterfaces(config, withDefaultInterfaceMappings(config, interfaceMappings));
+    const mappings = separateInterfacePorts(config, lags.interfaceMappings).interfaceMappings;
+    const names = [
+      ...(config.interfaces || []).map(iface => iface.name),
+      ...(config.zones || []).flatMap(zone => zone.interfaces || []),
+    ].filter(name => name && typeof name === 'string');
+    const ports = new Set([
+      ...names.map(name => mapPhysicalInterface(name, mappings)),
+      ...lags.lagInterfaces.flatMap(lag => [
+        lag.name,
+        ...(lag.members || []).map((_, index) => resolveLagMemberPort(lag, index, mappings)),
+      ]),
+    ]);
+    // Only hardware ports: lo0 and st0 are shared by design, with a unit per logical system.
+    for (const port of ports) {
+      if (!/^((ge|xe|et|mge)-\d+\/\d+\/\d+|(ae|reth)\d+)$/.test(port)) continue;
+      users.set(port, [...(users.get(port) || []), lsName]);
+    }
+  }
+  return [...users].filter(([, firewalls]) => firewalls.length > 1).map(([port, firewalls]) => {
+    const quoted = firewalls.map(name => `"${name}"`);
+    const list = `${quoted.slice(0, -1).join(', ')} and ${quoted.at(-1)}`;
+    return createWarning('warning', `interfaces/${port}`,
+      `Firewalls ${list} ${firewalls.length > 2 ? 'all' : 'both'} use SRX port ${port}`,
+      'Map the interfaces of one firewall to another port in the interface mapper, then convert again');
+  });
 }

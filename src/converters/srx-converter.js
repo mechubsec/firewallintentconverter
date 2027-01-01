@@ -45,7 +45,9 @@ import {
 } from '../security/junos-identifiers.js';
 import { canonicalizeJunosSecurityFeatures } from '../security/junos-identifier-catalog.js';
 import { mapInterfaceName, mapPhysicalInterface, separateInterfacePorts, withDefaultInterfaceMappings } from './srx-interface-names.js';
-import { resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort } from './srx-lag-mapping.js';
+import {
+  resolveLagInterfaces, lagDeviceCount, resolveLagMemberPort, findSharedPortWarnings,
+} from './srx-lag-mapping.js';
 import { validateSetOutput } from '../security/junos-output-validation.js';
 import { findPolicyReferenceIssues, findNegationIssues, findUnresolvedServiceGroups } from '../security/policy-reference-integrity.js';
 
@@ -4962,7 +4964,9 @@ export function convertMergedToSrxSetCommands(configSlots, crossLsLinks = [], gl
   const globalIdentifierPath = localPath => `globalConfig.${localPath}`;
   const allCommands = [];
   allCommands.push(setComment(versionStamp(globalConfig?.llmModel), 'version'));
-  const allWarnings = [...identifiers.warnings, ...separatedSlots.warnings];
+  const allWarnings = [
+    ...identifiers.warnings, ...separatedSlots.warnings, ...findSharedPortWarnings(configSlots),
+  ];
   const perLsSummaries = [];
 
   // 1. Global chassis-level config (not inside any LS)
