@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug. If this is a security vulnerability, please use "Report a security vulnerability" below instead — do not file it here.
+        Thanks for taking the time to report a bug. If this is a security vulnerability, please [report it privately](https://github.com/mechubsec/firewallintentconverter/security/advisories/new) instead — do not file it here.
   - type: input
     id: version
     attributes:
