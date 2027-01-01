@@ -830,7 +830,7 @@ function collectApplications(config, state) {
       addCommaPortItem(item, 'service_objects', 'service', index, port);
       continue;
     }
-    const emitsWithoutPort = ['icmp', 'icmp6'].includes(protocol)
+    const emitsWithoutPort = item.whole_protocol || ['icmp', 'icmp6'].includes(protocol)
       || (protocol === 'ip' && item.protocol_number);
     if (!port && !emitsWithoutPort) continue;
     collector.addDefinition({

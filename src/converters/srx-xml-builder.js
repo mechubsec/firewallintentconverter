@@ -982,7 +982,8 @@ function buildApplicationsXml(serviceObjects, applications, serviceGroups, lines
     }
 
     const emitsWithoutPort = root === 'service_objects'
-      && (['icmp', 'icmp6'].includes(protocol) || (protocol === 'ip' && app.protocol_number));
+      && (app.whole_protocol || ['icmp', 'icmp6'].includes(protocol)
+        || (protocol === 'ip' && app.protocol_number));
     if ((root === 'applications' && (!app.protocol || !port)) || (!port && !emitsWithoutPort)) {
       continue;
     }
@@ -1012,12 +1013,11 @@ function buildApplicationsXml(serviceObjects, applications, serviceGroups, lines
       }
       lines.push('    </application>');
     } else {
-      if (!port) continue;
       lines.push('    <application>');
       lines.push(`      <name>${xmlText(name)}</name>`);
       lines.push(`      <protocol>${xmlText(protocol)}</protocol>`);
       if (app.source_port) lines.push(`      <source-port>${xmlText(app.source_port)}</source-port>`);
-      lines.push(`      <destination-port>${xmlText(port)}</destination-port>`);
+      if (port) lines.push(`      <destination-port>${xmlText(port)}</destination-port>`);
       if (app.description) {
         lines.push(`      <description>${xmlText(app.description)}</description>`);
       }

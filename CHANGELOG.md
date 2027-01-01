@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 - Domain names, e-mail addresses and BGP AS numbers that the page hides are put
   back into converter output. This resolves a known limitation of 1.5.0. A value
   that cannot be written back safely is reported, and Push is refused.
+- GCP rules for a whole protocol without ports, such as `tcp` or `esp`, now define
+  a custom application with that protocol in set commands and XML. This resolves a
+  known limitation of 1.5.0. Parse the GCP rules again if a project came from an
+  earlier version.
 - BGP settings were lost when the page hid their AS numbers. Parse the original
   configuration again if a project or output came from an earlier version.
 
@@ -266,7 +270,7 @@ OPNsense import has not been checked against a real firewall either.
   `wan1`. Attach it to the zone that holds the interface.
 - GCP rules for a whole protocol without ports, such as `tcp` or `esp`: the rule uses an
   application that is a deactivated placeholder in set commands and missing in XML.
-  Define it before you commit.
+  Define it before you commit. *Resolved, see Unreleased.*
 - Merging several firewalls does not check whether two of them use the same SRX port.
   Map the interfaces first.
 
