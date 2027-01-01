@@ -23,6 +23,12 @@ All notable changes to this project will be documented in this file.
 - Merging several firewalls now warns when two of them use the same SRX port, and
   names them. No port is changed: map the interfaces apart. This resolves a known
   limitation of 1.5.0.
+- A FortiGate DoS policy screen is now attached to the zone that holds the
+  interface, not to a zone named like the interface. This resolves a known
+  limitation of 1.5.0. SRX takes one screen per zone: further screens for a zone,
+  and screens for an interface in no zone, are left unattached with a warning.
+  Parse the FortiGate configuration again if a project came from an earlier
+  version.
 
 ## [1.5.0] - 2026-12-25
 
@@ -276,7 +282,8 @@ OPNsense import has not been checked against a real firewall either.
   in the output, so check `dns-name` and AS number lines.
   *Resolved, see Unreleased.*
 - FortiGate DoS policies: the screen goes to a zone named like the interface, such as
-  `wan1`. Attach it to the zone that holds the interface.
+  `wan1`. Attach it to the zone that holds the interface. *Resolved, see
+  Unreleased.*
 - GCP rules for a whole protocol without ports, such as `tcp` or `esp`: the rule uses an
   application that is a deactivated placeholder in set commands and missing in XML.
   Define it before you commit. *Resolved, see Unreleased.*

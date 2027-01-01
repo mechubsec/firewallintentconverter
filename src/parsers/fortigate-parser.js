@@ -124,6 +124,7 @@ export function parseFortigateConfig(configText) {
   for (const z of mergedZones) {
     for (const ifName of (z.interfaces || [])) ifToZone[ifName] = z.name;
   }
+  attachScreensToZones(screenConfig, ifToZone, warnings);
   const normalizedInterfaces = interfaces.map(iface => {
     // Convert "10.1.1.1 255.255.255.0" to CIDR "10.1.1.1/24"
     let ip = '';
@@ -929,6 +930,33 @@ function parseHaConfig(tree, warnings) {
 // ---------------------------------------------------------------------------
 // Screen / DDoS Protection Parser
 // ---------------------------------------------------------------------------
+
+/**
+ * Moves each DoS policy screen from its interface to the zone holding that interface.
+ * SRX takes one screen per zone, so later screens for a zone are left unattached.
+ * Mutates screens[].zone.
+ */
+function attachScreensToZones(screens, ifToZone, warnings) {
+  const screenByZone = new Map();
+  for (const screen of screens) {
+    const iface = screen.zone;
+    if (!iface) continue;
+    const zone = ifToZone[iface] || '';
+    const attached = screenByZone.get(zone);
+    screen.zone = attached ? '' : zone;
+    if (!zone) {
+      warnings.push(createWarning('warning', `screen/${screen.name}`,
+        `DoS policy screen ${screen.name}: interface ${iface} is in no zone, so the screen was not attached`,
+        'Add the interface to a security zone and bind the screen to it'));
+    } else if (attached) {
+      warnings.push(createWarning('warning', `screen/${screen.name}`,
+        `DoS policy screen ${screen.name} (interface ${iface}) was not attached: zone ${zone} already has screen ${attached}, and SRX takes one screen per zone`,
+        `Merge the settings of ${screen.name} into ${attached}`));
+    } else {
+      screenByZone.set(zone, screen.name);
+    }
+  }
+}
 
 /**
  * Parses FortiGate DoS policy and anomaly settings into the screen_config schema.
