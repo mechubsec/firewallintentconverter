@@ -942,7 +942,7 @@ function convertServiceObjects(services, commands, warnings, summary, identifier
       continue;
     }
 
-    if (!port && !['icmp', 'icmp6'].includes(protocol)
+    if (!port && !svc.whole_protocol && !['icmp', 'icmp6'].includes(protocol)
         && !(protocol === 'ip' && svc.protocol_number)) {
       commands.push(`# WARNING: Service "${svc.name}" has no port defined — skipping`);
       warnings.push(createWarning('warning', `service/${svc.name}`,
@@ -969,6 +969,8 @@ function convertServiceObjects(services, commands, warnings, summary, identifier
     } else if (protocol === 'ip' && svc.protocol_number) {
       // IP protocol by number
       commands.push(`set applications application ${name} protocol ${svc.protocol_number}`);
+    } else if (!port) {
+      commands.push(`set applications application ${name} protocol ${protocol}`);
     } else {
       // TCP/UDP/SCTP — require port
       // Bug 2 fix: Junos destination-port does not accept comma-separated discrete

@@ -91,6 +91,8 @@ function buildServicesFromEntry(entry, serviceObjects, serviceObjectSet) {
         protocol,
         port_range: '',
         source_port: '',
+        // No ports in GCP means the whole protocol; other parsers' empty port may mean "not parsed".
+        whole_protocol: ports === undefined || ports === null || ports.length === 0,
       });
     }
     return [svcName];
