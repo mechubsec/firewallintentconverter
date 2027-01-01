@@ -35,6 +35,14 @@ export default function FeedbackModal({ onClose }) {
           <button className="modal-close" onClick={onClose}>&times;</button>
         </div>
         <div className="modal-body" style={{ padding: '16px 20px' }}>
+          <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 12 }}>
+            GitHub issues are public. Found a security problem?{' '}
+            <a href={`${REPO_URL}/security/advisories/new`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-text)', textDecoration: 'underline' }}>
+              Report it privately (opens in a new tab)
+            </a>
+            {' '}instead.
+          </p>
+
           <label style={{ display: 'block', marginBottom: 12 }}>
             <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>Category</span>
             <select
